@@ -13,6 +13,7 @@
     "fix:agents": "node scripts/check-agent-config.mjs"
   },
   "dependencies": {
+    "@browserbasehq/stagehand": "4.2.0",
     "@insforge/sdk": "^1.5.0",
     "@react-pdf/renderer": "^4.9.0",
     "lucide-react": "^1.22.0",

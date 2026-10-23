@@ -6,9 +6,9 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ## Current Status
 
-**Phase:** Phase 4 — Job Details Page
-**Last completed:** 12 Job Details Page — Full UI (change `add-job-details-page`)
-**Next:** 13 Company Research Agent
+**Phase:** Phase 5 — Dashboard
+**Last completed:** 13 Company Research Agent (change `add-company-research-agent`)
+**Next:** 14 Dashboard Page — Full UI
 
 ---
 
@@ -37,7 +37,7 @@ Update this file after every completed feature. Any AI agent reading this should
 ### Phase 4 — Job Details Page
 
 - [x] 12 Job Details Page — Full UI
-- [ ] 13 Company Research Agent
+- [x] 13 Company Research Agent
 
 ### Phase 5 — Dashboard
 
@@ -49,6 +49,85 @@ Update this file after every completed feature. Any AI agent reading this should
 ---
 
 ## Decisions Made During Build
+
+- **Feature 13 Company Research Agent (2026-10-23).** Research Company on
+  `/find-jobs/[id]` calls `POST /api/agent/research`. That opens one Browserbase session
+  through Stagehand 4.2.0 (pinned exactly), finds and reads the company's own site, and
+  writes a dossier to `jobs.company_research`: 9 fields from the model, plus
+  `postedByRecruiter` and `researchedAt` set by code. No migration. Allowance
+  `agent_research`: 15 per rolling 24 h. Event `company_researched`. OpenSpec change
+  `add-company-research-agent`; its `design.md` holds every measurement.
+
+  - **Model path:** Stagehand v4 has no `baseURL`, so its `model: { generate }` callback
+    runs every browser-side model call through the InsForge gateway (`lib/stagehand.ts`).
+    No OpenAI or OpenRouter key; a free Google AI Studio key was rejected, because its
+    terms forbid personal data and require paid tiers for EEA apps. Browsing uses
+    `gemini-2.5-flash-lite`; synthesis uses `gemini-2.5-flash` at temperature 0.4 with
+    2,048 tokens. 800 tokens cut off 5 of 6 replies.
+  - **Sources reconciled in `/architect`:**
+    - The build plan's "follow the Adzuna redirect" never leaves `adzuna.com` (0 of 14), so
+      it was dropped. Browserbase Search runs first, then a guessed domain, each behind an
+      in-browser ownership check. Live: 21 of 24 sites correct, against 13 for the guess
+      alone.
+    - Links are picked in code from the homepage's anchors, never by the model; the model
+      once failed a whole extract on one bad pick.
+    - The dossier gained `postedByRecruiter` and `researchedAt`. About 24 of 55 saved
+      jobs come from staffing firms that hide the employer.
+    - `agent_logs` stays unwritten: its `run_id` points at search runs. Outcomes are
+      logged as counts.
+  - **Grounding is enforced in code where prompts were measured to fail.** The tech stack
+    keeps only whole-word matches from the research or posting; flash copied the matched
+    skills on 2 of 2 runs. For a staffing firm, the homepage research is withheld from
+    synthesis, culture is filtered, and the overview is guaranteed to say the employer is
+    undisclosed. Navigation waits for `load`: roberthalf.com had 20 characters of text at
+    DOMContentLoaded.
+  - **Time budget:** browsing stops at 75 s and synthesis ends by 115 s, within
+    `maxDuration = 120`. The session's `api_timeout` is 120 and closes are bounded at 5 s.
+    Five live runs took 32.8–80.6 s.
+  - **Found live and fixed (developer-approved):**
+    - **`proxy.ts` never refreshed sessions for `/api`.** A token expired mid-run and the
+      synthesis got a 401 after the run was charged, and every AI route had the same
+      latent bug. The proxy now refreshes for `/api` with a 180 s leeway and builds its
+      response after the refresh. Next copies request headers when the response is built,
+      which was proved in a Node check.
+    - **Upstream OpenRouter 429s come in bursts**, with recovery around 10–20 s. The bridge
+      now backs off 2.5, 5 and then 10 s within the deadline.
+  - **Review: 0 Critical, 6 Important, 10 Minor.** An independent read-only reviewer plus a
+    live attack pass found these. All 6 Important were fixed and re-verified:
+    - a `%` link threw away the homepage already read;
+    - grounding matched substrings ("React" in "actively");
+    - the browser close had no time limit;
+    - the PostHog flush could cross `maxDuration`, so it now runs in `after()`;
+    - simultaneous requests bypassed the allowance; `reserveAiCall` now inserts first and
+      lets only the first 15 proceed (live: 3 at once gave 1 run);
+    - browser Back showed a researched job as unresearched; the card now calls
+      `router.refresh()`.
+  - **Open (Minor, per triage, listed in the change's `design.md`):**
+    - names containing "&" (AT&T) fail ownership;
+    - domain sellers read as parked;
+    - hosted careers pages pass as the company site;
+    - off-site redirects and `com.sg`-style domains;
+    - `inspect`/`anchors` not deadline-gated;
+    - two spec-copy mismatches;
+    - failure reasons not logged;
+    - `response.ok` unchecked in the card;
+    - the save doesn't confirm a row changed;
+    - an untyped `JSON.parse` in the bridge.
+  - **Measured limitations, kept:**
+    - "Picnic Delivery" matched a UK caterer;
+    - Jobot isn't flagged as a staffing firm (6 of 7 recruiters flagged, 0 false
+      positives);
+    - "your edge" prose sometimes claims the candidate's stack matches the company's;
+    - 429 bursts longer than 17.5 s still lose pages. Flash answered while flash-lite was
+      limited, so a model fallback is the likely fix.
+  - **Open questions:**
+    - **Does InsForge rotate refresh tokens?** If so, the proxy change could sign a user
+      out during a long run. Three simultaneous refreshes with one token all returned 200.
+    - Extensions are left behind when a function is killed.
+    - The search is not aborted on timeout.
+    - **The InsForge chat endpoint is deprecated upstream (project-wide).** InsForge now
+      recommends calling OpenRouter directly. Every AI route uses it; research's
+      `generate` bridge is the single place to change.
 
 - **Feature 12 Job Details Page (2026-10-22).** `/find-jobs/[id]` shows one saved job.
   It is a server component with five server-only components in

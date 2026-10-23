@@ -150,6 +150,42 @@ export type FindActionResult = {
   strongMatches?: number;
 };
 
+/**
+ * A company research dossier, as stored in `jobs.company_research`.
+ *
+ * The first eight fields are written by the synthesis model. The last three are
+ * set by code and never by the model: `sources` is the pages actually read (empty
+ * when no website was read), `postedByRecruiter` comes from the homepage reading,
+ * and `researchedAt` is when the dossier was built — `jobs` has no research
+ * timestamp of its own, and Feature 16 shows "Researched X — time ago".
+ */
+export type CompanyDossier = {
+  companyOverview: string;
+  techStack: string[];
+  culture: string[];
+  whyThisRole: string;
+  yourEdge: string[];
+  gapsToAddress: string[];
+  smartQuestions: string[];
+  interviewPrep: string[];
+  sources: string[];
+  postedByRecruiter: boolean;
+  /** ISO 8601. */
+  researchedAt: string;
+};
+
+/**
+ * Result shape of `POST /api/agent/research`.
+ *
+ * `dossier` is present only when it was saved: the response never shows what a
+ * reload of the page would not.
+ */
+export type ResearchActionResult = {
+  success: boolean;
+  error?: string;
+  dossier?: CompanyDossier;
+};
+
 /** How a job was discovered. Mirrors the `jobs.source` CHECK constraint. */
 export type JobSource = "search" | "url";
 
@@ -183,8 +219,8 @@ export type Job = {
   match_reason: string | null;
   matched_skills: string[] | null;
   missing_skills: string[] | null;
-  /** Feature 13 writes this; its shape is defined by the research agent. */
-  company_research: Record<string, unknown> | null;
+  /** Null when never researched, or when the stored value is not a dossier. */
+  company_research: CompanyDossier | null;
   found_at: string;
 };
 

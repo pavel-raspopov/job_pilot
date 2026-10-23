@@ -15,7 +15,7 @@ import {
 } from "@/lib/job-list-params";
 import { parseJobRow } from "@/lib/parse-job";
 import { safeExternalUrl } from "@/lib/utils";
-import type { Job } from "@/types";
+import type { CompanyDossier, Job } from "@/types";
 
 const SECONDARY_LINK_CLASS =
   "rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-text-primary transition-colors hover:bg-surface-secondary focus:outline-none focus:ring-1 focus:ring-accent";
@@ -72,6 +72,17 @@ async function loadJob(id: string): Promise<LoadResult> {
   if (job === null) {
     console.error("[find-jobs/[id]/page] job row is malformed", { id });
     return { status: "failed" };
+  }
+  // A stored dossier that does not parse is shown as no research, so the user
+  // can research again — but it should not vanish silently.
+  if (
+    typeof row === "object" &&
+    row !== null &&
+    "company_research" in row &&
+    row.company_research !== null &&
+    job.company_research === null
+  ) {
+    console.error("[find-jobs/[id]/page] stored company research is malformed", { id });
   }
   return { status: "found", job };
 }
@@ -152,6 +163,25 @@ export default async function JobDetailsPage({
   );
 }
 
+/**
+ * The dossier with only `http:`/`https:` sources, decided on the server.
+ *
+ * The research card is a client component, so whatever it is given is
+ * serialised into the page. Filtering here keeps an unsafe stored URL out of
+ * the HTML entirely — the guarantee the server-only components give every
+ * other link on this page — rather than merely unrendered.
+ */
+function withSafeSources(dossier: CompanyDossier | null): CompanyDossier | null {
+  if (dossier === null) {
+    return null;
+  }
+  const sources = dossier.sources.flatMap((source) => {
+    const safe = safeExternalUrl(source);
+    return safe === null ? [] : [safe];
+  });
+  return { ...dossier, sources };
+}
+
 function JobDetails({ job }: { job: Job }) {
   // Checked once and handed down, so every link on the page agrees on whether
   // the stored address is safe to open.
@@ -161,7 +191,11 @@ function JobDetails({ job }: { job: Job }) {
       <JobInfo job={job} postingUrl={postingUrl} />
       <MatchScore job={job} />
       <JobDescription description={job.about_role} postingUrl={postingUrl} />
-      <CompanyResearch company={job.company} />
+      <CompanyResearch
+        jobId={job.id}
+        company={job.company}
+        initialDossier={withSafeSources(job.company_research)}
+      />
       <JobActions company={job.company} postingUrl={postingUrl} />
     </>
   );

@@ -89,3 +89,42 @@ export function serverEnv(): z.infer<typeof serverEnvSchema> {
   serverEnvCache = parsed.data;
   return serverEnvCache;
 }
+
+/**
+ * The Browserbase credential, for company research only.
+ *
+ * Its own schema, NOT a field of `serverEnvSchema` above: that schema is
+ * validated as one unit and throws, so a missing Browserbase key there would
+ * take every job search down with it. Research is the only caller, and the
+ * research route turns a throw from here into "Company research is
+ * unavailable" before anything is charged.
+ *
+ * No project id: it is optional in the session-create params of the pinned
+ * Stagehand 4.2.0, and the key alone identifies the project — verified on the
+ * first live session (2026-10-23).
+ */
+const browserbaseEnvSchema = z.object({
+  BROWSERBASE_API_KEY: z.string().min(1, 'BROWSERBASE_API_KEY must not be empty'),
+});
+
+let browserbaseEnvCache: z.infer<typeof browserbaseEnvSchema> | null = null;
+
+export function browserbaseEnv(): z.infer<typeof browserbaseEnvSchema> {
+  if (browserbaseEnvCache !== null) {
+    return browserbaseEnvCache;
+  }
+
+  const parsed = browserbaseEnvSchema.safeParse({
+    BROWSERBASE_API_KEY: process.env.BROWSERBASE_API_KEY,
+  });
+
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .map((issue) => `  - ${issue.path.join('.')}: ${issue.message}`)
+      .join('\n');
+    throw new Error(`Invalid or missing environment variables:\n${issues}`);
+  }
+
+  browserbaseEnvCache = parsed.data;
+  return browserbaseEnvCache;
+}

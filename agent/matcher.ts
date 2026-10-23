@@ -381,7 +381,7 @@ export function mapScoredMatches(
  * `C++`, `C#` and `C` stay three skills. "Node.js", "NodeJS" and "node js"
  * share a key. Deliberately not semantic — "React.js" is not "React".
  */
-function skillKey(skill: string): string {
+export function skillKey(skill: string): string {
   return skill
     .normalize("NFKC")
     .toLowerCase()

@@ -13,8 +13,17 @@ const nextConfig: NextConfig = {
   //
   // Note: @react-pdf/renderer needs no `serverExternalPackages` entry — it is
   // already in Next.js's default externals list.
+  // Stagehand resolves its own package folder at runtime
+  // (`new URL("../", import.meta.url)`), which Turbopack cannot bundle — so it
+  // is loaded from node_modules instead. It is not in Next.js's default
+  // externals list.
+  serverExternalPackages: ["@browserbasehq/stagehand"],
   outputFileTracingIncludes: {
     "/api/resume/generate": ["./app/api/resume/generate/fonts/**"],
+    // Every Browserbase launch uploads this archive (the Stagehand browser
+    // extension) with `createReadStream`. Nothing imports it, so tracing cannot
+    // see it — the fonts trap again.
+    "/api/agent/research": ["./node_modules/@browserbasehq/stagehand/dist/assets/**"],
   },
   async rewrites() {
     return [

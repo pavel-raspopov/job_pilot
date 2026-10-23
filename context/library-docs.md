@@ -360,255 +360,78 @@ const { data, error } = await insforge.database
 
 ---
 
-## Browserbase
+## Browserbase + Stagehand (company research)
 
-**Check first:** Check AGENTS.md for an installed Browserbase skill. If a Browserbase MCP server is configured — use it. The skill/MCP will have the latest session management and API patterns.
+**Pinned at exactly `@browserbasehq/stagehand@4.2.0`.** v4 is a different API from the v3 snippets this section used to carry: `Stagehand.create(...)` instead of `new Stagehand(...)`, `extract(instruction, schema, options)`, and every `Page` method is an async RPC. There is no separate `@browserbasehq/sdk` import; Stagehand bundles it. The code lives in `lib/stagehand.ts` (session + model bridge, nothing about research) and `agent/research.ts` (the run). There is no `lib/browserbase.ts`.
 
-### Session Creation — Company Research
-
-```typescript
-import Browserbase from "@browserbasehq/sdk";
-
-const bb = new Browserbase({ apiKey: process.env.BROWSERBASE_API_KEY! });
-
-// Single session for company research — sequential page visits
-const session = await bb.sessions.create({
-  projectId: process.env.BROWSERBASE_PROJECT_ID!,
-  timeout: 120, // 2 minute session — visits 3-4 pages max
-});
-```
-
-**Important — Browserbase runs independently from your Next.js server:**
-Browserbase sessions run on Browserbase's cloud infrastructure, not inside your Next.js API route. The API route triggers the Browserbase session and returns a response while the session continues running independently on Browserbase's platform. Do not add `maxDuration` or any timeout configuration to Next.js API routes to accommodate Browserbase session length.
-
-**Rules:**
-
-- Always use single sessions — never parallel sessions (free plan limit)
-- Session timeout is 120 seconds — sufficient for 3-4 page visits
-- Always end sessions cleanly — call stagehand.close() when done
-- Project ID always from `process.env.BROWSERBASE_PROJECT_ID` — never hardcode
-- Browserbase client lives in `lib/browserbase.ts` — always import from there
-
----
-
-## Stagehand
-
-**Check first:** Check AGENTS.md for an installed Stagehand skill. If a Stagehand MCP server is configured — use it. The skill/MCP will have the latest act() and extract() patterns.
-
-### Initialisation
-
-> **UNRESOLVED — settle this before Feature 13 writes any code.** The model
-> configuration below used to name `gpt-4o` and `process.env.OPENAI_API_KEY`,
-> neither of which exists in this project: `code-standards.md` states there is
-> no `openai` package and no `OPENAI_API_KEY`, because every model call goes
-> through the InsForge AI gateway (Feature 07). Stagehand constructs its own LLM
-> client, so it cannot call `insforge.ai.chat.completions.create` the way the
-> AI routes do — which means the mechanism is a real open decision, not a
-> copy-paste detail. Settle it in `/opsx-propose` for Feature 13; the likely
-> route is pointing Stagehand's OpenAI-compatible client at a gateway base URL.
-> Until then the fields are placeholders on purpose. **Do not reintroduce
-> `OPENAI_API_KEY`.**
+### Opening a session
 
 ```typescript
-import { Stagehand } from "@browserbasehq/stagehand";
+import { Stagehand, browserbase } from "@browserbasehq/stagehand";
 
-const stagehand = new Stagehand({
-  env: "BROWSERBASE",
-  apiKey: process.env.BROWSERBASE_API_KEY!,
-  projectId: process.env.BROWSERBASE_PROJECT_ID!,
-  browserbaseSessionID: session.id,
-  // UNRESOLVED — see the note above. This project has no OPENAI_API_KEY.
-  model: { modelName: "<settle in Feature 13>" },
-  disablePino: true,
-});
-
-await stagehand.init();
-const page = stagehand.context.activePage()!;
+const browser = await browserbase.launch({ apiKey, api_timeout: 120 });
+const stagehand = await Stagehand.create({ browser, model: { generate } });
+const [page] = await browser.context.pages();
+// … then, always in `finally`:
+await stagehand.close();
+await browser.close();
 ```
 
-### extract()
+- **`api_timeout` is the session's own expiry** (seconds, SDK minimum 60). The Browserbase SDK names it `api_timeout`, not `timeout`. If the serverless function is killed mid-run, `finally` never runs and this ends the session.
+- **No project id is read.** `projectId` is optional in 4.2.0's session params; `browserbaseEnv()` in `lib/env.ts` holds only `BROWSERBASE_API_KEY` (its own lazily-validated schema, so a missing key cannot break job search). Verified live: the key alone is enough.
+- **Every launch uploads `dist/assets/stagehand-extension.zip`** (450 KB) with `createReadStream`. Nothing imports it, so `next.config.ts` traces it explicitly, and `serverExternalPackages` keeps Stagehand out of the bundle (Turbopack cannot bundle its `new URL("../", import.meta.url)`).
+- **The route needs `maxDuration`.** The old note here said Browserbase "runs independently" and that no `maxDuration` was needed. That is wrong for this design: every browser-side model call runs in our process (below), so the route waits for the whole run.
 
-```typescript
-import { z } from "zod";
+### Model calls: the `generate` bridge
 
-const result = await stagehand.extract({
-  instruction:
-    "Extract the company overview, main product description, and any technology mentions from this page.",
-  schema: z.object({
-    companyOverview: z.string().optional(),
-    mainProduct: z.string().optional(),
-    techMentions: z.array(z.string()).optional(),
-    navLinks: z
-      .array(
-        z.object({
-          label: z.string(),
-          url: z.string(),
-        }),
-      )
-      .optional(),
-  }),
-});
-```
+v4's `model` option takes either a provider name plus an API key, with no `baseURL`, so it cannot be pointed at the gateway, or `{ generate }`: a callback the SDK runs **in our process** for every browser-side model call. `createGenerateBridge()` in `lib/stagehand.ts` answers it with `insforge.ai.chat.completions.create`. No `OPENAI_API_KEY`, no OpenRouter key.
 
-### act()
+- A `json_schema` request (what `extract()` sends) becomes one forced tool call whose `parameters` are the request's schema. The gateway drops `response_format`, as in `agent/matcher.ts`. The gateway accepted the schema's `$schema` key.
+- A plain request becomes a plain call; a request carrying `tools` (`act()`, agents) is refused.
+- One retry after 2.5 s on a 429. The gateway's 429s come in bursts (3 of 6 back-to-back runs hit one; one retry recovered every one seen).
+- **Each `extract()` makes two calls:** the extraction, then Stagehand's own "Metadata" progress check.
+- Browsing model: `google/gemini-2.5-flash-lite`, `maxTokens: 2048`.
 
-```typescript
-// Always wrap in try/catch
-try {
-  await stagehand.act({
-    action: "Click the About link in the navigation",
-  });
-} catch (error) {
-  await logAgentError(jobId, null, error);
-}
-```
+### Page API (v4)
 
-## Company Research Section
-
-Replace the existing Stagehand "Company Research Pattern" section in library-docs.md with this:
-
----
+- `page.goto(url, { timeout, waitUntil: "load" })` resolves to a `Response` (`status()`) or null. **Use `"load"`, not `"domcontentloaded"`:** roberthalf.com renders client-side, with 20 characters of body text at DOMContentLoaded and 2,306 at load. The earlier event made its homepage read as empty. Not `"networkidle"`, which analytics can hold open.
+- `page.url()` and `page.title()` return promises.
+- `page.evaluate(fn)` runs in the page: use it for the anchors and the ownership evidence.
+- `stagehand.extract(instruction, zodSchema, { timeout })` resolves to `{ data, metadata }`.
+- **Never ask `extract()` for links.** Typed as `z.string()`, the model returns element ids (`"0-282"`). Typed as `z.url()`, Stagehand resolves ids to URLs but one non-link pick fails the whole extract (3 of 7 runs). `.catch("")` hides the field from that resolution entirely. Read anchors with `evaluate` and choose in code.
 
 ### Company Research Pattern
 
-Three-step process: homepage extraction → sub-page extraction → AI gateway synthesis.
-Job description and user profile come from DB — never re-fetch what you already have.
-Browser's only job is the company website.
+`researchCompany()` in `agent/research.ts`. It never throws; `null` means no dossier could be written. The route (`app/api/agent/research/route.ts`) owns auth, ownership, the profile gate, the allowance and saving.
 
-```typescript
-// Step 1 — Homepage extraction
-const homepageData = await stagehand.extract({
-  instruction:
-    "This is a company's homepage. Capture what the company actually does, who it's for, and any concrete signals (funding, customers, scale, mission, recent launches). Then find the internal links most worth visiting to research them as an employer.",
-  schema: z.object({
-    oneLiner: z.string().describe("What the company does in one sentence"),
-    productSummary: z
-      .string()
-      .describe("What they build/sell and who it's for"),
-    signals: z
-      .array(z.string())
-      .describe("Funding, notable customers, scale, mission, recent news"),
-    pageLinks: z
-      .array(
-        z.object({
-          url: z.string(),
-          kind: z.enum([
-            "about",
-            "careers",
-            "blog",
-            "engineering",
-            "product",
-            "team",
-            "other",
-          ]),
-        }),
-      )
-      .describe("Internal links worth visiting"),
-  }),
-});
+1. **Find the site.** Browserbase Search ("{company} official website", aggregators discarded), then the guessed `https://www.{slug}.com`. Each candidate is loaded and **accepted only if the page names the company**: the host label equals the slug, or the slug is in the host, title or `og:site_name`, or every word of a multi-word name appears as a whole word. Parked and for-sale pages are rejected (a `ww<n>.` host, parking hosts, for-sale text). Measured: `www.billcom.com` is a parked page whose title contains "billcom". **The Adzuna redirect is not used**: 0 of 14 left `adzuna.com`.
+2. **Homepage** `extract`: `oneLiner`, `productSummary`, `signals`, `isStaffingOrRecruitingFirm`. `"null"`, `"n/a"`, `"none"` and whitespace count as empty (Robert Half returned the string `"null"`). An empty homepage means thin research.
+3. **Staffing firm:** stop browsing. The homepage is still a source, but its research is **not sent to synthesis**. Given it, the model described the recruiter as the employer.
+4. **Up to three sub-pages**, chosen in code from same-site anchors: about › engineering › blog › product. Careers, pricing, legal and login pages are never read.
+5. **Deadline:** browsing stops 75 s after the request started; each step starts only if its minimum fits. Synthesis must end by 115 s, with one retry only if ≥ 20 s remain. `maxDuration = 120`.
+6. **Synthesis:** `google/gemini-2.5-flash`, temperature 0.4, `maxTokens: 2048`, one forced tool `record_dossier` with the eight written fields, validated with zod.
+7. **Code, not prompt**, for every rule the prompt was measured to break:
+   - `techStack` keeps only entries whose `skillKey` occurs in the research or the posting (flash copied the matched skills on 2 of 2 runs);
+   - for a staffing firm, `culture` passes the same filter against the posting, and the overview is made to say the employer is undisclosed;
+   - `sources`, `postedByRecruiter` and `researchedAt` are set by code.
 
-// If oneLiner and productSummary are empty — wrong site or parked domain
-// Skip to synthesis with job description and profile only
-if (!homepageData.oneLiner && !homepageData.productSummary) {
-  await stagehand.close();
-  // proceed to synthesis with empty companyResearch
-}
+| Field             | Type     | Set by                      |
+| ----------------- | -------- | --------------------------- |
+| companyOverview   | string   | model (recruiter: guarded)  |
+| techStack         | string[] | model, grounding-filtered   |
+| culture           | string[] | model (recruiter: filtered) |
+| whyThisRole       | string   | model                       |
+| yourEdge          | string[] | model                       |
+| gapsToAddress     | string[] | model                       |
+| smartQuestions    | string[] | model                       |
+| interviewPrep     | string[] | model                       |
+| sources           | string[] | code — pages actually read  |
+| postedByRecruiter | boolean  | code — homepage reading     |
+| researchedAt      | string   | code — ISO time             |
 
-// Step 2 — Sub-page extraction (max 3, prefer about/blog/engineering/product over careers)
-const subPageData = await stagehand.extract({
-  instruction:
-    "Extract substance that helps a candidate understand this company before applying: what they do, their values and how they work, the specific technologies and tools they use, notable projects or customers, and how the team operates. Ignore nav, footers, cookie banners, and generic marketing copy.",
-  schema: z.object({
-    keyPoints: z.array(z.string()),
-    technologies: z
-      .array(z.string())
-      .describe("Specific languages, frameworks, tools, platforms"),
-    valuesOrCulture: z
-      .array(z.string())
-      .describe("Stated values, working style, team norms"),
-    notable: z
-      .array(z.string())
-      .describe("Customers, funding, scale, projects, awards"),
-  }),
-});
+**Measured (local Chrome, 2026-10-23):** a full run (homepage + 3 pages) took about 26 s, 8 browsing calls, synthesis 6–7 s and 1,100–1,350 output tokens. That is about $0.006–0.009 per run, so the `agent_research` allowance is 15 per rolling 24 h. Not yet measured over Browserbase.
 
-// Step 3 — AI gateway synthesis (after browser closes)
-// Feed three data sources: company research + job from DB + profile from DB
-const systemPrompt = `You are a sharp career strategist preparing a candidate to apply for a specific role. You are given (a) research collected from the company's own website, (b) the job posting, and (c) the candidate's profile. Produce a concise, concrete briefing that gives this specific candidate an edge for this specific role.
-
-Rules:
-- Ground every company claim in the provided research or job posting. Never invent funding, customers, headcount, or facts. If research was thin, infer carefully from the job posting and say what's inferred.
-- Be specific to THIS candidate. Connect their actual skills and past work to this company's stack, product, and values. No generic advice that would apply to anyone.
-- Turn the candidate's missing skills into a strategy: how to frame the gap honestly and what adjacent experience to lean on.
-- Talking points and questions must reference real things from the research, the kind of detail that signals the candidate did their homework.
-- Keep every item tight: one or two sentences. No fluff.
-
-Return ONLY valid JSON matching this shape:
-{
-  "companyOverview": string,
-  "techStack": string[],
-  "culture": string[],
-  "whyThisRole": string,
-  "yourEdge": string[],
-  "gapsToAddress": string[],
-  "smartQuestions": string[],
-  "interviewPrep": string[],
-  "sources": string[]
-}`;
-
-const userPrompt = `COMPANY RESEARCH (from their website):
-${JSON.stringify(companyResearch)}
-
-JOB POSTING:
-Title: ${job.title}
-Company: ${job.company}
-Description: ${job.description}
-Matched skills (already computed): ${job.matched_skills.join(", ")}
-Missing skills (already computed): ${job.missing_skills.join(", ")}
-
-CANDIDATE PROFILE:
-Current title: ${profile.current_title}
-Experience: ${profile.years_experience} years, level ${profile.experience_level}
-Skills: ${profile.skills.join(", ")}
-Work history: ${JSON.stringify(profile.work_experience)}`;
-
-const response = await openai.chat.completions.create({
-  model: "gpt-4o",
-  response_format: { type: "json_object" },
-  temperature: 0.4,
-  messages: [
-    { role: "system", content: systemPrompt },
-    { role: "user", content: userPrompt },
-  ],
-});
-```
-
-**Dossier fields:**
-
-| Field           | Type     | Purpose                                             |
-| --------------- | -------- | --------------------------------------------------- |
-| companyOverview | string   | What the company does                               |
-| techStack       | string[] | Technologies they use                               |
-| culture         | string[] | Values and working style                            |
-| whyThisRole     | string   | Why this role exists                                |
-| yourEdge        | string[] | Specific links between THIS candidate and this role |
-| gapsToAddress   | string[] | Missing skills reframed as strategy                 |
-| smartQuestions  | string[] | Questions that show real research                   |
-| interviewPrep   | string[] | Topics to prepare for this role                     |
-| sources         | string[] | Pages the company info came from                    |
-
-**Rules:**
-
-- Always use `extract()` with a Zod schema — never parse raw HTML or use regex
-- Always wrap every `act()` and `extract()` in try/catch
-- Always call `await stagehand.close()` when done — ends the Browserbase session
-- Model is always `gpt-4o` — never use other models
-- Temperature is `0.4` for synthesis — grounded but flexible enough to make real connections
-- Max 3 sub-pages — never exceed this on free plan
-- Always close session in finally block — never leave sessions open even if research fails
-- Job description and profile always come from DB — never re-fetch via browser
-- If browser research returns empty — still run synthesis with job + profile only
-- yourEdge, gapsToAddress, and smartQuestions are the most valuable fields — never skip them
+**Known limitation:** free-text `yourEdge` items sometimes claim the candidate's stack "aligns with the technologies {company} uses" when the research names no such thing (3 of 4 Tetrate runs). Prose cannot be filtered by the code check.
 
 ---
 

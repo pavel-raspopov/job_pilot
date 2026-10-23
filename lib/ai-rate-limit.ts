@@ -24,6 +24,7 @@ export const AI_ROUTE = {
   resumeExtract: "resume_extract",
   resumeGenerate: "resume_generate",
   agentFind: "agent_find",
+  agentResearch: "agent_research",
 } as const;
 
 export type AiRoute = (typeof AI_ROUTE)[keyof typeof AI_ROUTE];
@@ -64,6 +65,19 @@ const LIMITS: Record<AiRoute, Limit> = {
    * provider request, not just before the model call.
    */
   agent_find: { windowSeconds: 3600, max: 10 },
+  /**
+   * Counts RUNS, per rolling day rather than per hour, because a run is the
+   * dearest thing in the app. One run is a Browserbase session plus 6–8
+   * flash-lite calls while browsing (each `extract()` is two) and one flash
+   * synthesis: ~$0.006–0.009, about ten searches' worth. At ten an hour one
+   * account could spend the month's $1 in about eleven hours; fifteen a day caps
+   * it at ~$0.14 a day, and bounds the Browserbase plan's browser hours too.
+   *
+   * A real user researches the handful of jobs they mean to apply to. Internal
+   * retries (a 429 inside the bridge, the one synthesis retry) never consume a
+   * run, for the same reason `agent_find`'s scoring retry does not.
+   */
+  agent_research: { windowSeconds: 86_400, max: 15 },
 };
 
 export type AiRateLimitVerdict =
@@ -140,6 +154,78 @@ export async function checkAiRateLimit(
  * limit has to count. A failure to record is logged and swallowed — losing a
  * tally entry must not fail a request the user has already paid for.
  */
+/**
+ * Records the call FIRST, then confirms it is one of the first `max` calls in
+ * the window — closing the gap between `checkAiRateLimit` and `recordAiCall`.
+ *
+ * With check-then-record, requests fired together all read a count under the
+ * limit and all proceed: twenty simultaneous research requests from devtools
+ * would all have run. Here every request inserts, then reads the window's first
+ * `max` rows ordered by (created_at, id) — an order every reader agrees on — and
+ * proceeds only if its own row is among them. So at most `max` ever proceed.
+ *
+ * The loser's row stays: there is no delete policy on `ai_usage` (a limit a
+ * user could clear is not a limit), so losing a race costs that one unit until
+ * it ages out of the window. Run `checkAiRateLimit` first, so the ordinary
+ * over-limit request is still refused without writing anything. Fails open on
+ * its own errors, like the check.
+ */
+export async function reserveAiCall(
+  insforge: InsforgeServerClient,
+  userId: string,
+  route: AiRoute,
+): Promise<AiRateLimitVerdict> {
+  const limit = LIMITS[route];
+
+  const { data: inserted, error: insertError } = await insforge.database
+    .from("ai_usage")
+    .insert([{ user_id: userId, route }])
+    .select("id");
+
+  const insertedRows: unknown = inserted;
+  const ownRow = Array.isArray(insertedRows) ? insertedRows[0] : undefined;
+  const ownId = isRecord(ownRow) && typeof ownRow.id === "string" ? ownRow.id : null;
+
+  if (insertError || ownId === null) {
+    console.error("[ai-rate-limit] could not reserve the call, allowing it", insertError);
+    return { allowed: true };
+  }
+
+  const windowStartMs = Date.now() - limit.windowSeconds * 1000;
+  const { data, error } = await insforge.database
+    .from("ai_usage")
+    .select("id, created_at")
+    .eq("user_id", userId)
+    .eq("route", route)
+    .gte("created_at", new Date(windowStartMs).toISOString())
+    .order("created_at", { ascending: true })
+    .order("id", { ascending: true })
+    .limit(limit.max);
+
+  if (error) {
+    console.error("[ai-rate-limit] reservation check failed, allowing the call", error);
+    return { allowed: true };
+  }
+
+  const rows: unknown[] = Array.isArray(data) ? data : [];
+  if (rows.some((row) => isRecord(row) && row.id === ownId)) {
+    return { allowed: true };
+  }
+
+  const oldest = rows[0];
+  const oldestMs =
+    isRecord(oldest) && typeof oldest.created_at === "string"
+      ? Date.parse(oldest.created_at)
+      : Number.NaN;
+  const freesUpAtMs =
+    (Number.isNaN(oldestMs) ? windowStartMs : oldestMs) + limit.windowSeconds * 1000;
+
+  return {
+    allowed: false,
+    retryAfterSeconds: Math.max(1, Math.ceil((freesUpAtMs - Date.now()) / 1000)),
+  };
+}
+
 export async function recordAiCall(
   insforge: InsforgeServerClient,
   userId: string,
@@ -154,10 +240,19 @@ export async function recordAiCall(
   }
 }
 
-/** "in about 12 minutes" — user-facing, so no bare second counts. */
+/**
+ * "in about 12 minutes" — user-facing, so no bare second counts.
+ *
+ * Hours from 120 minutes up: `agent_research`'s window is a day, and "in about
+ * 1380 minutes" is not an answer. The hourly routes never reach that branch, so
+ * their messages are unchanged.
+ */
 export function retryAfterPhrase(seconds: number): string {
   if (seconds < 60) {
     return "in less than a minute";
+  }
+  if (seconds >= 7200) {
+    return `in about ${Math.round(seconds / 3600)} hours`;
   }
   const minutes = Math.ceil(seconds / 60);
   return `in about ${minutes} minute${minutes === 1 ? "" : "s"}`;

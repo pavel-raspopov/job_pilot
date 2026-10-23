@@ -110,8 +110,7 @@
 │   ├── insforge-client.ts                 → InsForge browser client instance
 │   ├── insforge-server.ts                 → InsForge server client (30s timeout; session/DB reads)
 │   ├── insforge-ai.ts                     → InsForge AI gateway client (120s timeout; AI routes only)
-│   ├── browserbase.ts                     → Browserbase session creation + management
-│   ├── stagehand.ts                       → Stagehand initialisation with Browserbase session
+│   ├── stagehand.ts                       → Browserbase session via Stagehand 4.2.0 + the gateway `generate` bridge
 │   ├── posthog-server.ts                  → PostHog server client (server-side events)
 │   ├── env.ts                             → Boot-validated env (+ lazy serverEnv() for server-only vars)
 │   ├── ai-rate-limit.ts                   → Per-user limits for billed AI routes
@@ -141,12 +140,15 @@ would be a barrel by another name — which `code-standards.md` forbids outside
 when a third module needs a type it does not own. Same reasoning as
 `ResumePreview.tsx` above.
 
-**`agent_logs` has no writer yet.** `code-standards.md` describes a
-`logAgentError(runId, …)` helper under Agent Code; it does not exist, and
-Feature 10's scope never asked for it, so building the whole logging path for a
-single caller was out of scope. Feature 10 logs with the `[api/agent/find]` and
-`[agent/*]` console prefixes instead. Feature 13 genuinely needs the table and
-should build the helper.
+**`agent_logs` has no writer, deliberately.** `code-standards.md` once described a
+`logAgentError(runId, …)` helper; it does not exist. Feature 10 had one caller
+and skipped it. Feature 13 deferred it again for a structural reason:
+`agent_logs.run_id` is NOT NULL and references `agent_runs`, which Feature 16
+reads as the user's *search* history, so a research run must not create one.
+Logging research there would need a migration that belongs to neither
+feature. Agents log with `[agent/*]` / `[api/*]` console prefixes instead;
+`researchCompany()` logs one outcome record per run, as counts and enums only
+(site source, rejections, pages read, deadline skips, 429 retries, tokens).
 
 **`JobsTable.tsx` is the Find Jobs list container, not a bare table.** Since
 Feature 11 the list's view — text query, match filter, sort, page — lives in the
@@ -237,9 +239,11 @@ Calls agent/research.ts
         ↓
 Single Browserbase session opens with Stagehand
         ↓
-Navigates to company homepage + sub pages
+Finds the company site (search, then guessed domain; ownership-checked)
         ↓
-InsForge AI gateway synthesizes dossier from extracted content
+Reads the homepage (staffing-firm check) + up to 3 sub pages, until 75 s
+        ↓
+InsForge AI gateway synthesizes dossier; code enforces grounding
         ↓
 Dossier saved to jobs.company_research
         ↓
@@ -471,13 +475,7 @@ async function signOut() {
 
 ## Browserbase Session Pattern
 
-```typescript
-// Company research session — single session, sequential page visits
-const session = await bb.sessions.create({
-  projectId: process.env.BROWSERBASE_PROJECT_ID!,
-  timeout: 120, // 2 minute session — visits 3-4 pages max
-});
-```
+One Browserbase session per research run, opened through Stagehand 4.2.0 with `browserbase.launch({ apiKey, api_timeout: 120 })` in `lib/stagehand.ts` and closed in `finally`. `api_timeout` is the session's own expiry, a backstop for a function killed mid-run. No project id. Details and measurements: `context/library-docs.md` → Browserbase + Stagehand.
 
 ---
 
@@ -506,55 +504,7 @@ const data = await response.json();
 
 ## Company Research Pattern
 
-> **UNRESOLVED — settle this before Feature 13 writes any code.** The model
-> configuration below used to name `gpt-4o` and `process.env.OPENAI_API_KEY`,
-> neither of which exists in this project: `code-standards.md` states there is
-> no `openai` package and no `OPENAI_API_KEY`, because every model call goes
-> through the InsForge AI gateway (Feature 07). Stagehand constructs its own LLM
-> client, so it cannot call `insforge.ai.chat.completions.create` the way the
-> AI routes do — which means the mechanism is a real open decision, not a
-> copy-paste detail. Settle it in `/opsx-propose` for Feature 13; the likely
-> route is pointing Stagehand's OpenAI-compatible client at a gateway base URL.
-> Until then the fields are placeholders on purpose. **Do not reintroduce
-> `OPENAI_API_KEY`.**
-
-```typescript
-// Single session — visits company homepage and sub pages sequentially
-const stagehand = new Stagehand({
-  env: "BROWSERBASE",
-  apiKey: process.env.BROWSERBASE_API_KEY!,
-  projectId: process.env.BROWSERBASE_PROJECT_ID!,
-  browserbaseSessionID: session.id,
-  // UNRESOLVED — see the note above. This project has no OPENAI_API_KEY.
-  modelName: "<settle in Feature 13>",
-  modelClientOptions: { /* gateway-backed client — mechanism undecided */ },
-});
-
-await stagehand.init();
-const page = stagehand.page;
-
-// Clean company name and construct homepage URL
-const cleanName = companyName
-  .replace(/\s*(Inc\.?|LLC|Ltd\.?|Corp\.?|Co\.?).*$/i, "")
-  .trim()
-  .toLowerCase()
-  .replace(/\s+/g, "");
-
-const homepageUrl = `https://www.${cleanName}.com`;
-
-// Navigate and extract — graceful fallback if page not found
-try {
-  await page.goto(homepageUrl);
-  await page.waitForLoadState("networkidle");
-  const content = await stagehand.extract({ instruction: "..." });
-} catch (error) {
-  // Log and continue — synthesis runs on whatever was found
-  await logAgentError(jobId, error);
-}
-
-// Always close session when done
-await stagehand.close();
-```
+`agent/research.ts` → `researchCompany()`, called only by `app/api/agent/research/route.ts`. Stagehand's model calls go through the InsForge gateway via the `model: { generate }` bridge in `lib/stagehand.ts`, so there is no `OPENAI_API_KEY`. The site is found by Browserbase Search, then a guessed domain, each behind an in-browser ownership check; the Adzuna redirect is not used. Links are chosen in code, never by the model. Browsing stops at 75 s and synthesis (`google/gemini-2.5-flash`) ends by 115 s within `maxDuration = 120`. Grounding rules the prompt was measured to break are enforced in code. The full pattern, dossier shape and measurements: `context/library-docs.md` → Browserbase + Stagehand → Company Research Pattern.
 
 ---
 
@@ -567,9 +517,9 @@ Rules the AI agent must never violate:
 - Server Actions never call agent functions. Agent functions are only called from API routes.
 - All InsForge server-side writes use `createInsforgeServer()` — never the browser client.
 - No hardcoded hex values or raw Tailwind color classes in components — use CSS variables from ui-tokens.md.
-- Every Stagehand action is wrapped in try/catch. Failures are logged to agent_logs, never thrown to crash the run.
-- Company research always returns a dossier — even if browser research fails, the AI gateway synthesizes from company name and job description alone. Never return empty.
-- Browserbase sessions are always closed with stagehand.close() when done — never leave sessions open.
+- Every Stagehand step is wrapped in try/catch. A failed step is counted in the run's outcome log (`[agent/research]`) and the run moves on — never thrown to crash it. `agent_logs` has no writer (see the note under the file tree).
+- Company research always returns a dossier when browsing fails — the AI gateway then writes it from the job posting and the profile, and the dossier has no sources. Only a failed synthesis ends without one, and then the earlier dossier is kept.
+- Browserbase sessions are always closed in `finally` (`openBrowser().close()`), and also expire on their own through `api_timeout` — never leave sessions open.
 - Always scope InsForge queries to the current user_id — never query without a user filter.
 - Adzuna API always includes category=it-jobs — never search without this filter.
 - jobs.source is always 'search' or 'url' — never any other value.

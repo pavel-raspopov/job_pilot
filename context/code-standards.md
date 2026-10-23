@@ -54,7 +54,7 @@ The AI agent on this project operates as a senior engineer. This means:
 
 - Folders: kebab-case — `job-details`, `agent-controls`
 - Component files: PascalCase — `StatsBar.tsx`, `RecentActivity.tsx`
-- Utility files: camelCase — `browserbase.ts`, `posthog-client.ts`
+- Utility files: camelCase — `stagehand.ts`, `posthog-client.ts`
 - Type files: camelCase — `index.ts`
 - API route files: always `route.ts`
 - Server Action files: camelCase — `profile.ts`, `jobs.ts`
@@ -205,15 +205,15 @@ export async function discoverJobs(
     // implementation
     return { success: true, jobs };
   } catch (error) {
-    await logAgentError(runId, null, error);
+    console.error("[agent/adzuna] search failed", error);
     return { success: false, error: String(error) };
   }
 }
 ```
 
-- Every agent function returns `{ success: boolean, error?: string }`
+- Every agent function returns `{ success: boolean, error?: string }`, or a value whose null means "nothing usable" (`researchCompany`) — and never throws
 - Every agent function has a try/catch — never let one failure crash the run
-- Errors are always logged to agent_logs table before returning
+- Errors are logged with a `[agent/*]` console prefix before returning. **`logAgentError` does not exist and `agent_logs` has no writer** — deliberately, see `architecture.md` (Feature 13: `agent_logs.run_id` points at search runs). Log counts and reasons, never page text or profile data
 - Agent functions never import from `components/` or `actions/`
 - Agent functions never use React hooks or browser APIs
 
@@ -242,8 +242,8 @@ const insforge = await createInsforgeServer();
 - Never use empty catch blocks — always log or handle
 - Console errors always include context prefix: `[component/function name]`
 - User-facing errors must be human readable — never expose raw error messages
-- Agent errors go to agent_logs table — never surface raw agent errors to the UI
-- API route errors return `status: 500` with generic message — never expose internals
+- Agent errors are logged server-side (see Agent Code) — never surface raw agent errors to the UI
+- API route errors return HTTP 200 with `{ success: false, error }` and a generic message — every route and client reads `result.success`; never expose internals
 
 ---
 
@@ -278,8 +278,7 @@ All environment variables defined in `.env.local` for development. Never hardcod
 | ------------------------------- | ---------------------- |
 | `NEXT_PUBLIC_INSFORGE_URL`      | lib/insforge-client.ts |
 | `NEXT_PUBLIC_INSFORGE_ANON_KEY` | lib/insforge-client.ts |
-| `BROWSERBASE_API_KEY`           | lib/browserbase.ts     |
-| `BROWSERBASE_PROJECT_ID`        | lib/browserbase.ts     |
+| `BROWSERBASE_API_KEY`           | app/api/agent/research, via `browserbaseEnv()` (its own schema — a missing key must not break job search). No project id: the key alone identifies the project (verified live 2026-10-23) |
 | `ADZUNA_APP_ID`                 | agent/adzuna.ts, via `serverEnv()` |
 | `ADZUNA_APP_KEY`                | agent/adzuna.ts, via `serverEnv()` |
 | `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` | instrumentation-client.ts, lib/posthog-server.ts |

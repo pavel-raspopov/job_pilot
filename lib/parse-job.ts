@@ -1,4 +1,4 @@
-import type { Job, JobSource } from "@/types";
+import type { CompanyDossier, Job, JobSource } from "@/types";
 
 /**
  * Turns one untrusted `jobs` row into a `Job`, or null when it is unusable.
@@ -36,6 +36,75 @@ function asNullableStringArray(value: unknown): string[] | null {
 
 function isJobSource(value: unknown): value is JobSource {
   return value === "search" || value === "url";
+}
+
+/** A list of strings and nothing else, or null. An empty list is a valid list. */
+function asStrictStringList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const strings = value.filter((item): item is string => typeof item === "string");
+  return strings.length === value.length ? strings : null;
+}
+
+/**
+ * `jobs.company_research` as a `CompanyDossier`, or null.
+ *
+ * All or nothing: a stored value missing a field, or holding one of the wrong
+ * type, is null rather than a partial dossier. The page then shows the empty
+ * state and the user can research again, instead of the card rendering a
+ * dossier with holes in it. A list must hold only strings — one stray number
+ * rejects the value rather than being quietly dropped, because a list that was
+ * mangled once may be mangled elsewhere too. Unknown keys are not carried over.
+ */
+export function parseCompanyDossier(value: unknown): CompanyDossier | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  const {
+    companyOverview,
+    whyThisRole,
+    researchedAt,
+    postedByRecruiter,
+  } = value;
+  const techStack = asStrictStringList(value.techStack);
+  const culture = asStrictStringList(value.culture);
+  const yourEdge = asStrictStringList(value.yourEdge);
+  const gapsToAddress = asStrictStringList(value.gapsToAddress);
+  const smartQuestions = asStrictStringList(value.smartQuestions);
+  const interviewPrep = asStrictStringList(value.interviewPrep);
+  const sources = asStrictStringList(value.sources);
+
+  if (
+    typeof companyOverview !== "string" ||
+    typeof whyThisRole !== "string" ||
+    typeof researchedAt !== "string" ||
+    typeof postedByRecruiter !== "boolean" ||
+    techStack === null ||
+    culture === null ||
+    yourEdge === null ||
+    gapsToAddress === null ||
+    smartQuestions === null ||
+    interviewPrep === null ||
+    sources === null
+  ) {
+    return null;
+  }
+
+  return {
+    companyOverview,
+    techStack,
+    culture,
+    whyThisRole,
+    yourEdge,
+    gapsToAddress,
+    smartQuestions,
+    interviewPrep,
+    sources,
+    postedByRecruiter,
+    researchedAt,
+  };
 }
 
 export function parseJobRow(value: unknown): Job | null {
@@ -77,7 +146,7 @@ export function parseJobRow(value: unknown): Job | null {
     match_reason: asNullableString(value.match_reason),
     matched_skills: asNullableStringArray(value.matched_skills),
     missing_skills: asNullableStringArray(value.missing_skills),
-    company_research: isRecord(value.company_research) ? value.company_research : null,
+    company_research: parseCompanyDossier(value.company_research),
     found_at: foundAt,
   };
 }
