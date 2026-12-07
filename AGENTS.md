@@ -114,7 +114,7 @@ One job each. If two skills seem to apply, this table wins.
 - `/verification-before-completion` — before claiming done; show command output
 - `/systematic-debugging` — bugs and unexpected behavior; root cause first
 - `/recover` — after one failed correction loop; Failure Mode 1 then invokes systematic-debugging
-- `/remember save` — end of session **and always before a git commit** (include `memory.md`). See `.cursor/rules/memory-before-commit.mdc`
+- `/remember save` — end of session **and always before a git commit**. `memory.md` is local and gitignored. See `.cursor/rules/memory-before-commit.mdc`
 - `/remember restore` — returning after a multi-session feature
 - `/using-superpowers` — skill discovery at session start
 - `/task-observer` — start of every task-oriented session; log skill-improvement observations
@@ -128,9 +128,9 @@ One job each. If two skills seem to apply, this table wins.
 - Before any third-party library: load its installed skill first, then `context/library-docs.md`
 - If the same problem persists after one corrective prompt — stop and run `/recover`
 - Never persist secrets (keys, tokens, connection strings) in `memory.md`, git, or logs
-- Run `/remember save` **before** every git commit and stage `memory.md` with the work — never leave memory for a follow-up commit
+- Run `/remember save` **before** every git commit. `memory.md` is local session state and gitignored — never stage it
 - **Before producing any artifact type for the first time in a session, look at how this repo already does it.** Match the repo, not your own recent output — the strongest pull on style is whatever you most recently wrote, and in a long run that is your own prose, not the project's conventions. Make it a concrete check, not a good intention: commit message → `git log -8 --format=%B`; new component → read a sibling in the same directory; new API route → read an existing one end to end; new doc entry → read its neighbours; migration → read the last one. This is cheap and catches the whole class of drift, including conventions the docs never state and contradictions between docs (`lib/adzuna.ts` vs `agent/adzuna.ts` was on disk to be found)
-- **Commit messages are one line.** `type(scope): summary`, 72 characters or fewer, plus the `Co-Authored-By` trailer. **No body, ever.** The reasoning, decisions and verification already live in `context/progress-tracker.md`, `memory.md` and the archived OpenSpec change — three places that get updated as the project moves on, while a commit body is frozen the moment it is written and starts lying. Duplicating them into git history makes `git log` unreadable without making anything more discoverable. If a change feels too big to summarise in one line, that is a signal the commit is too big, not that the message is too short
+- **Commit messages are one line.** `type(scope): summary`, 72 characters or fewer, plus the `Co-Authored-By` trailer. **No body, ever.** The reasoning, decisions and verification already live in `context/progress-tracker.md`, the local `memory.md` and the archived OpenSpec change — three places that get updated as the project moves on, while a commit body is frozen the moment it is written and starts lying. Duplicating them into git history makes `git log` unreadable without making anything more discoverable. If a change feels too big to summarise in one line, that is a signal the commit is too big, not that the message is too short
 - Edit skills in `.agents/skills/` and run `npm run sync:agents` — never hand-edit `.claude/`, `.cursor/`, or `.clinerules/`
 - If this file starts with `# InsForge SDK Documentation`, it was overwritten — run `npm run check:agents` before doing anything else
 

@@ -91,3 +91,6 @@ skill-observations/
 .claude/commands/
 .cursor/skills/
 .clinerules/workflows/
+
+# Session handoff state written by /remember (local only)
+memory.md
