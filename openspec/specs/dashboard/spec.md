@@ -92,9 +92,10 @@ from another user's:
 - A trend SHALL never be shown as infinite or as not-a-number.
 
 When the user's jobs cannot be read, every card SHALL show a dash with no chip, and the
-section SHALL say that the stats are unavailable. The rest of the dashboard SHALL still
-render. A user with no saved jobs SHALL see zeros and a dash for the average, which is
-not a failure.
+section SHALL say that the stats are unavailable. The charts are drawn from the same jobs
+and SHALL say that they are unavailable too. Recent Activity and the rest of the dashboard
+SHALL still render. A user with no saved jobs SHALL see zeros and a dash for the average,
+which is not a failure.
 
 #### Scenario: Four cards in order
 
@@ -149,7 +150,7 @@ not a failure.
 
 - **WHEN** the user's jobs cannot be read
 - **THEN** every card shows a dash with no chip, the section says the stats are
-  unavailable, and Recent Activity and the charts still render
+  unavailable, each chart says it is unavailable, and Recent Activity still renders
 
 ### Requirement: Recent activity
 
@@ -253,22 +254,85 @@ rest of the dashboard SHALL still render.
 
 ### Requirement: Analytics charts
 
-The dashboard SHALL show three charts, each in its own card with a visible title:
+The dashboard SHALL show three charts, each in its own card with a visible title and a
+one-line subtitle naming its time range. Every chart SHALL be computed from the signed-in
+user's own saved jobs only, never from another user's, and from the same read of those
+jobs as the stat cards. A day SHALL be a calendar day in UTC, and "today" SHALL be the
+UTC day on which the page is rendered.
 
-- Company Research Activity, a bar chart of research count per weekday, Monday to Sunday;
-- Jobs Found Over Time, an area line chart of jobs found per weekday, Monday to Sunday;
-- Match Score Distribution, a bar chart of job count per score band: 50–60%, 60–70%,
-  70–80%, 80–90% and 90–100%.
+- **Company Research Activity** SHALL be a bar chart of the user's researched jobs per day
+  for the 7 days ending today, oldest first, each day labelled by its weekday. A job SHALL
+  count on the day its research was saved. Researching the same job again SHALL count it
+  once, on the newer day. Two jobs at the same company SHALL count twice. Its subtitle
+  SHALL read "Last 7 days".
+- **Jobs Found Over Time** SHALL be an area line chart of the user's jobs per day for the 30
+  days ending today, oldest first, each day labelled by month and day. A job SHALL count
+  on the day it was first found. A job found again SHALL keep that day. Its subtitle SHALL
+  read "Last 30 days". The axis SHALL label only some of the days where all 30 do not fit,
+  and every day SHALL still be plotted.
+- **Match Score Distribution** SHALL be a bar chart of the user's scored jobs in five score
+  bands: 0–19%, 20–39%, 40–59%, 60–79% and 80–100%. Every scored job SHALL fall in exactly
+  one band. Jobs without a score SHALL NOT be counted in any band. When the user has
+  unscored jobs, the card SHALL say how many are not shown, with "job" singular for one.
+  Its subtitle SHALL read "All time".
+
+Days with nothing SHALL be plotted as zero, never left out. A job or research dated after
+today, or dated earlier than its chart's range, SHALL NOT be counted in that chart.
 
 Chart colours SHALL come from the project's colour tokens. Each chart SHALL have a text
-alternative that conveys its data to assistive technology. A chart whose data is empty,
-or all zero, SHALL show an empty-state message in place of the chart, never empty axes.
+alternative that conveys its data to assistive technology, one category and its value at a
+time. A chart whose data is all zero SHALL show an empty-state message in place of the
+chart, never empty axes.
+
+When the user's jobs cannot be read, each chart card SHALL keep its title and say that the
+chart is unavailable, instead of showing the chart or its empty state. No chart SHALL
+carry a "Sample data" caption.
 
 #### Scenario: Three titled charts
 
 - **WHEN** the dashboard renders
 - **THEN** cards titled Company Research Activity, Jobs Found Over Time and Match Score
-  Distribution are shown, each containing a chart
+  Distribution are shown, with the subtitles "Last 7 days", "Last 30 days" and "All time"
+
+#### Scenario: The charts show the user's own data
+
+- **WHEN** a signed-in user with saved jobs opens the dashboard
+- **THEN** every day's and every band's value equals the same figure counted directly from
+  that user's saved jobs in the database
+
+#### Scenario: Jobs are counted on the day they were first found
+
+- **WHEN** a user's jobs were first found 3 on today, 2 on the day before, and 5 forty days
+  ago
+- **THEN** Jobs Found Over Time shows 30 days, with 3 on today, 2 on the day before, and 0
+  on every other day
+
+#### Scenario: Research is counted on the day it was saved
+
+- **WHEN** a user researched one job today, researched another job twice (8 days ago and
+  then yesterday), and researched two jobs at the same company 3 days ago
+- **THEN** Company Research Activity shows 7 days with 1 today, 1 yesterday, 2 three days
+  ago, and 0 on the rest
+
+#### Scenario: The last day is today in UTC
+
+- **WHEN** the page is rendered at 23:30 UTC and a job was found at 00:10 UTC the same day
+- **THEN** that job is counted on the last day of Jobs Found Over Time
+
+#### Scenario: Every scored job lands in a band
+
+- **WHEN** a user has jobs scored 0, 19, 20, 59, 60, 79, 80 and 100
+- **THEN** the bands read 2, 1, 1, 2 and 2, from 0–19% to 80–100%
+
+#### Scenario: Unscored jobs are counted aside
+
+- **WHEN** a user has six scored jobs and four unscored jobs
+- **THEN** the bands add up to 6, and the card says that 4 unscored jobs are not shown
+
+#### Scenario: One unscored job is singular
+
+- **WHEN** a user has exactly one unscored job
+- **THEN** the card says that 1 unscored job is not shown
 
 #### Scenario: A chart's data is readable without the chart
 
@@ -280,32 +344,28 @@ or all zero, SHALL show an empty-state message in place of the chart, never empt
 - **WHEN** a chart's data has no non-zero value
 - **THEN** its card shows an empty-state message instead of the chart
 
-### Requirement: Sample data is marked
+#### Scenario: A user with only unscored jobs
 
-Until a section shows the signed-in user's real data, it SHALL carry a visible "Sample
-data" caption. The marked sections are the three charts. The stat cards, Recent Activity
-and the incomplete-profile banner always reflect real data and SHALL NOT carry the
-caption.
+- **WHEN** every one of a user's jobs is unscored
+- **THEN** Match Score Distribution shows its empty state and says how many unscored jobs
+  are not shown
 
-#### Scenario: Mock sections are marked
+#### Scenario: A failed read is not shown as empty
 
-- **WHEN** the dashboard renders sections whose data is not the user's
-- **THEN** each of those sections shows a "Sample data" caption
+- **WHEN** the user's jobs cannot be read
+- **THEN** each chart card keeps its title and says the chart is unavailable, showing
+  neither a chart nor an empty state, and Recent Activity still renders
 
-#### Scenario: The banner is not marked
+#### Scenario: No sample data remains
 
-- **WHEN** the incomplete-profile banner is shown
-- **THEN** it carries no "Sample data" caption
+- **WHEN** the dashboard renders in any state
+- **THEN** no section carries a "Sample data" caption
 
-#### Scenario: The stat cards are not marked
+#### Scenario: Thirty days fit at phone width
 
-- **WHEN** the stat cards render, whether from the user's data or after a failed read
-- **THEN** they carry no "Sample data" caption
-
-#### Scenario: Recent Activity is not marked
-
-- **WHEN** the Recent Activity card renders, with entries, empty, or after a failed read
-- **THEN** it carries no "Sample data" caption
+- **WHEN** the dashboard is viewed 375px wide
+- **THEN** the Jobs Found Over Time axis labels do not overlap and the page does not
+  scroll horizontally
 
 ### Requirement: The dashboard works at phone width
 

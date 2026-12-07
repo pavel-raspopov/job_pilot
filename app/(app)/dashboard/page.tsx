@@ -3,13 +3,10 @@ import { unstable_rethrow } from "next/navigation";
 import { createInsforgeServer } from "@/lib/insforge-server";
 import { parseProfileRow } from "@/lib/parse-profile";
 import { getProfileCompletion } from "@/lib/profile-completion";
-import { loadDashboardStats } from "@/lib/dashboard-stats";
+import { loadDashboardJobs, type DashboardJobRow } from "@/lib/dashboard-jobs";
+import { computeDashboardStats } from "@/lib/dashboard-stats";
+import { computeDashboardCharts } from "@/lib/dashboard-charts";
 import { loadDashboardActivity } from "@/lib/dashboard-activity";
-import {
-  SAMPLE_JOBS_BY_DAY,
-  SAMPLE_MATCH_SCORE_BANDS,
-  SAMPLE_RESEARCH_BY_DAY,
-} from "@/lib/dashboard-mock";
 import {
   EMPTY_COMPLETION_INPUT,
   ProfileAttentionBanner,
@@ -21,7 +18,7 @@ import {
   MatchScoreChart,
   ResearchActivityChart,
 } from "@/components/dashboard/AnalyticsCharts";
-import type { Profile } from "@/types";
+import type { DashboardCharts, DashboardStats, Profile } from "@/types";
 
 type InsforgeServerClient = Awaited<ReturnType<typeof createInsforgeServer>>;
 type Session = { insforge: InsforgeServerClient; userId: string };
@@ -91,16 +88,36 @@ async function loadMissingProfileFields({
   }
 }
 
+/**
+ * The stat cards and charts from one read of the user's jobs and one clock
+ * reading, so the two can never disagree. A failed read fails both.
+ *
+ * Outside the component because reading the clock is impure; the page renders
+ * once per request, so this is the request's time.
+ */
+function summariseJobs(jobs: DashboardJobRow[] | null): {
+  stats: DashboardStats | null;
+  charts: DashboardCharts | null;
+} {
+  if (jobs === null) return { stats: null, charts: null };
+  const now = Date.now();
+  return {
+    stats: computeDashboardStats(jobs, now),
+    charts: computeDashboardCharts(jobs, now),
+  };
+}
+
 export default async function DashboardPage() {
   const session = await loadSession();
   // Each loader catches its own failure, so one never takes down another.
-  const [missingFields, stats, activity] = session
+  const [missingFields, jobs, activity] = session
     ? await Promise.all([
         loadMissingProfileFields(session),
-        loadDashboardStats(session.insforge, session.userId),
+        loadDashboardJobs(session.insforge, session.userId),
         loadDashboardActivity(session.insforge, session.userId),
       ])
     : [null, null, null];
+  const { stats, charts } = summariseJobs(jobs);
   const showBanner = missingFields !== null && missingFields.length > 0;
 
   return (
@@ -120,18 +137,19 @@ export default async function DashboardPage() {
 
         <StatsBar stats={stats} />
 
-        {/* Charts show sample data until Feature 17. */}
-
         <div className="grid gap-6 lg:grid-cols-2">
           <RecentActivity entries={activity} />
-          <ResearchActivityChart data={SAMPLE_RESEARCH_BY_DAY} />
+          <ResearchActivityChart data={charts?.researchByDay ?? null} />
         </div>
 
         <div className="grid gap-6 xl:grid-cols-3">
           <div className="xl:col-span-2">
-            <JobsFoundChart data={SAMPLE_JOBS_BY_DAY} />
+            <JobsFoundChart data={charts?.jobsByDay ?? null} />
           </div>
-          <MatchScoreChart data={SAMPLE_MATCH_SCORE_BANDS} />
+          <MatchScoreChart
+            data={charts?.scoreBands ?? null}
+            unscoredJobs={charts?.unscoredJobs ?? null}
+          />
         </div>
       </div>
     </div>

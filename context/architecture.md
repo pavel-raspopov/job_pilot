@@ -10,7 +10,7 @@
 | AI browser control             | Stagehand                | Company page interaction and content extraction  |
 | Job Discovery                  | Adzuna API               | Job search and discovery                         |
 | AI models                      | OpenRouter (direct)      | Matching, research, extraction, generation       |
-| Analytics                      | PostHog                  | Event tracking and dashboard charts              |
+| Analytics                      | PostHog                  | Event tracking (charts read `jobs`, Feature 17)  |
 | PDF generation                 | @react-pdf/renderer      | Resume PDF rendering                             |
 | Styling                        | Tailwind CSS + shadcn/ui | UI components and styling                        |
 | Language                       | TypeScript strict        | Throughout                                       |
@@ -119,9 +119,10 @@
 │   ├── parse-profile.ts                   → Untrusted `profiles` row → Profile
 │   ├── parse-job.ts                       → Untrusted `jobs` row → Job
 │   ├── job-list-params.ts                 → Find Jobs list URL contract: parse + write (see note below)
-│   ├── dashboard-stats.ts                 → Dashboard stat cards: paged `jobs` read + pure computation
+│   ├── dashboard-jobs.ts                  → Dashboard: the user's paged `jobs` read, shared by stats and charts
+│   ├── dashboard-stats.ts                 → Dashboard stat cards: pure computation
+│   ├── dashboard-charts.ts                → Dashboard charts: pure per-UTC-day and score-band counts
 │   ├── dashboard-activity.ts              → Recent Activity: newest runs + research, pure merge
-│   ├── dashboard-mock.ts                  → TEMPORARY sample chart data (deleted by Feature 17)
 │   └── utils.ts                           → Shared utility functions
 └── types/
     └── index.ts                           → Global TypeScript types

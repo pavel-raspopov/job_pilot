@@ -1,26 +1,7 @@
-import { unstable_rethrow } from "next/navigation";
-import type { createInsforgeServer } from "@/lib/insforge-server";
+import type { DashboardJobRow } from "@/lib/dashboard-jobs";
 import type { DashboardStats } from "@/types";
 
-type InsforgeServerClient = Awaited<ReturnType<typeof createInsforgeServer>>;
-
-/** The columns the stats need, and nothing else — never the dossier itself. */
-export type StatsRow = {
-  id: string;
-  match_score: number | null;
-  found_at: string | null;
-  company: string | null;
-  /** `company_research->>researchedAt`: set by code on every saved dossier. */
-  researched_at: string | null;
-};
-
-const SELECT =
-  "id, match_score, found_at, company, researched_at:company_research->>researchedAt";
-
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-const PAGE_SIZE = 1000;
-/** A ceiling, not an expected path: 50 requests is at least 50,000 jobs. */
-const MAX_REQUESTS = 50;
 
 function finiteOrNull(n: number): number | null {
   return Number.isFinite(n) ? n : null;
@@ -41,7 +22,7 @@ function mean(values: readonly number[]): number | null {
  * window. No field is ever `Infinity` or `NaN`.
  */
 export function computeDashboardStats(
-  rows: readonly StatsRow[],
+  rows: readonly DashboardJobRow[],
   now: number,
 ): DashboardStats {
   const weekAgo = now - WEEK_MS;
@@ -86,111 +67,4 @@ export function computeDashboardStats(
     companiesResearched: companies.size,
     jobsThisWeek,
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** One untrusted row from PostgREST, or null if it is not shaped like one. */
-function parseStatsRow(row: unknown): StatsRow | null {
-  if (!isRecord(row) || typeof row.id !== "string") return null;
-  const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
-  return {
-    id: row.id,
-    match_score: typeof row.match_score === "number" ? row.match_score : null,
-    found_at: text(row.found_at),
-    company: text(row.company),
-    researched_at: text(row.researched_at),
-  };
-}
-
-/**
- * The signed-in user's stats, or `null` when their jobs could not be read in
- * full. A dash is honest; a count cut short by the server's row cap is not.
- *
- * The first request asks for the exact count. Each later request starts where
- * the rows actually received end, not where a full page would, so the read is
- * complete whatever the cap is.
- *
- * Rows are kept by `id`. A search saving jobs mid-read can insert a row on an
- * earlier page (ids are random UUIDs) and push an existing row onto the next
- * one, where it is read twice. Stopping at `count` rows received would then
- * leave one existing job unread, so the read stops early only when every row
- * received was unique; otherwise it continues to an empty page. Ending with
- * fewer unique rows than `count` is a failure, never a smaller number.
- */
-export async function loadDashboardStats(
-  insforge: InsforgeServerClient,
-  userId: string,
-): Promise<DashboardStats | null> {
-  try {
-    const rows = new Map<string, StatsRow>();
-    let expected: number | null = null;
-    let from = 0;
-
-    for (let request = 0; ; request++) {
-      if (request >= MAX_REQUESTS) {
-        console.error("[dashboard/stats] gave up after", MAX_REQUESTS, "requests");
-        return null;
-      }
-
-      const query =
-        request === 0
-          ? insforge.database.from("jobs").select(SELECT, { count: "exact" })
-          : insforge.database.from("jobs").select(SELECT);
-      const { data, error, count } = await query
-        .eq("user_id", userId)
-        .order("id")
-        .range(from, from + PAGE_SIZE - 1);
-
-      if (error) {
-        console.error("[dashboard/stats] jobs read", error);
-        return null;
-      }
-      if (!Array.isArray(data)) {
-        console.error("[dashboard/stats] jobs read returned no rows array");
-        return null;
-      }
-
-      if (expected === null) {
-        if (typeof count === "number") {
-          expected = count;
-        } else if (data.length === 0) {
-          expected = 0;
-        } else {
-          console.error("[dashboard/stats] rows returned with no count");
-          return null;
-        }
-      }
-
-      if (data.length === 0) break;
-
-      for (const value of data) {
-        const row = parseStatsRow(value);
-        if (row === null) {
-          console.error("[dashboard/stats] malformed jobs row");
-          return null;
-        }
-        rows.set(row.id, row);
-      }
-      from += data.length;
-
-      // Every row so far unique and the count reached: nothing can be missing.
-      if (from >= expected && rows.size === from) break;
-    }
-
-    if (expected !== null && rows.size < expected) {
-      console.error("[dashboard/stats] read", rows.size, "of", expected, "rows");
-      return null;
-    }
-
-    return computeDashboardStats([...rows.values()], Date.now());
-  } catch (err) {
-    // cookies() throws a Next.js signal during static generation; swallowing
-    // it would let the page be prerendered with someone's stats baked in.
-    unstable_rethrow(err);
-    console.error("[dashboard/stats] jobs read", err);
-    return null;
-  }
 }

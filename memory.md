@@ -1,68 +1,67 @@
-# Memory — Feature 16 Recent Activity Real Data (add-dashboard-activity)
+# Memory — Feature 17 Analytics Charts (add-dashboard-charts)
 
 Last updated: 2026-12-07
 
 ## What was built
 
-**OpenSpec change `add-dashboard-activity`**, archived to
-`openspec/changes/archive/2026-12-07-add-dashboard-activity/` (design D1–D6). Its two
-MODIFIED requirements ("Recent activity", "Sample data is marked") are synced into
-`openspec/specs/dashboard/spec.md`.
+**OpenSpec change `add-dashboard-charts`**, archived to
+`openspec/changes/archive/2026-12-07-add-dashboard-charts/` (design D1–D5). Its delta is
+synced into `openspec/specs/dashboard/spec.md`: "Stat cards" and "Analytics charts"
+modified, "Sample data is marked" removed.
 
-- **New:** `lib/dashboard-activity.ts`:
-  - `buildActivityEntries(runs, research, limit)`, the pure merge;
-  - `loadDashboardActivity(insforge, userId)`, two parallel reads returning
-    `ActivityEntry[] | null`.
+- **New:**
+  - `lib/dashboard-jobs.ts`: `loadDashboardJobs` plus the `DashboardJobRow` type. This is
+    the paged jobs read, moved verbatim from `lib/dashboard-stats.ts`.
+  - `lib/dashboard-charts.ts`: the pure `computeDashboardCharts(rows, now)`.
 - **Modified:**
-  - `app/(app)/dashboard/page.tsx`: a third loader in the `Promise.all`;
-  - `components/dashboard/RecentActivity.tsx`: takes `null` (failed state); caption
-    removed; "Found N new jobs" copy; entry text `wrap-anywhere`;
-  - `lib/dashboard-mock.ts`: `sampleActivity` deleted (only chart samples remain).
+  - `lib/dashboard-stats.ts`: keeps only `computeDashboardStats`; `loadDashboardStats` is
+    gone.
+  - `app/(app)/dashboard/page.tsx`: one jobs read. `summariseJobs` takes one `Date.now()`
+    and computes the stats and the charts.
+  - `components/dashboard/AnalyticsCharts.tsx`: range subtitles, a `null` "Chart
+    unavailable" state, the unscored footnote, a thinned 30-day axis, and `h-full` cards.
+  - `types/index.ts`: `DashboardCharts`.
+- **Deleted:** `lib/dashboard-mock.ts`. No sample data is left anywhere.
 - **Docs:**
-  - `context/progress-tracker.md`: Feature 16 ticked, decision entry with the review;
-  - `context/ui-registry.md`: RecentActivity and Dashboard Page entries;
-  - `context/architecture.md`: lib tree.
+  - `context/progress-tracker.md`: Feature 17 and Phase 5 complete, with a decision entry
+    and the review;
+  - `context/ui-registry.md`: the Chart card, Chart styling and Dashboard Page entries,
+    with the Sample-data caption marked retired;
+  - `context/architecture.md`: the lib tree and the Analytics row;
+  - `context/code-standards.md`: the claim that PostHog events power the charts is
+    corrected.
 
 ## Decisions made
 
-- **Completed runs only.** Failed and running searches get no entry.
-- **Search entries are timed by `completed_at`**, research entries by the dossier's
-  `researchedAt`. `agent_runs` has no `created_at`.
-- **"Found N new jobs for {title}"**, because `jobs_found` counts newly saved jobs. Zero
-  runs stay listed. The developer chose this over the design's "Found X jobs".
-- **Ten newest from each source, merged in code.** There is no paging: the overall ten
-  newest are always among them.
-- **Both reads tie-break on `id`**, matching the merge's tie-break.
-- **Either read failing shows "Activity unavailable"**, never the empty state and never a
-  partial list.
-- **A researched job with no company reads "Researched Company not provided"**
-  (`COMPANY_NOT_PROVIDED`).
-- **Re-research keeps one entry per job**, at the newer time. A history would need a
-  migration.
+- **The charts read the `jobs` table, not PostHog** (the developer's decision). The server
+  token cannot query PostHog, and PostHog still holds events for the deduped rows.
+- **Five 20-point score bands, 0–19 … 80–100%.** 48 of the 63 scored jobs score below 50.
+  Unscored jobs are in no band, and a footnote says how many.
+- **The windows are rolling and end today:** Jobs Found covers 30 days and Research 7.
+- **Days are UTC.**
+- **One read and one clock** feed both the stat cards and the charts, so a failed read
+  fails both.
+- **Research is counted per job**, not per distinct company.
 
 ## Problems solved
 
-- **The SDK sends a JSON-path order** (`company_research->>researchedAt`,
-  `nullsFirst: false`, then `id`) as `.desc.nullslast,id.asc`, and PostgREST accepts it.
-  Probed with raw REST and the anon key; a bad column is the 400 control.
-- **The two sources store times in different formats:** `completed_at` comes back as
-  `…+00:00`, `researchedAt` as `…Z`. Compare parsed times, never strings.
-- **`break-words` does not stop a grid item from widening the page.** An unbroken
-  100-character title pushed the 375px page to 804px. `wrap-anywhere` lowers the
-  min-content width and fixes it.
-- **Reading live rows as the signed-in user** without the dev server's logs: a temporary
-  `app/api/probe-*/route.ts` returning JSON, fetched from the Browser pane, then deleted.
+- **`react-hooks/purity` rejects `Date.now()` in a component body.** The clock is read in
+  the module-level `summariseJobs` helper instead.
+- **Jobs Found sits in an `xl:col-span-2` wrapper**, so it did not stretch beside the
+  taller Match Score card. `h-full` on the chart card fixed it.
+- **recharts 3 tick text:** `.recharts-xAxis .recharts-cartesian-axis-tick-value` matched
+  nothing. To measure tick labels, select `svg text` by content.
+- **Bar paths appear only after the entry animation.** In the hidden Browser pane, poll
+  until `.recharts-bar-rectangle path` exists before reading `fill`.
 
 ## Current state
 
-- **Features 1–16 are done; no change is active.**
-- **Checks:** lint, tsc, build (`/dashboard` dynamic) and strict validate (7 specs) pass.
-- **Harness:** 45 merge/loader cases (eight mutations each caught) and 30 render/page
-  cases.
-- **Live:** all ten entries equal a `run-raw-sql` merge.
-- **Not verified live:** "Company not provided", "Found 0/1 new job(s)" (no such run is
-  among the newest ten), the failed and empty states, and a new entry after a search
-  (optional task 3.3, archived open).
+- **All 17 build-plan features are done; no change is active.**
+- **Checks:** lint, build (`/dashboard` dynamic) and strict validate (7 specs) pass.
+- **Live:** every chart value equals a `run-raw-sql` count.
+- **Not verified live:** the unavailable, empty and all-unscored states. These were
+  harness only.
+- **Not committed:** all Feature 17 work, this `memory.md` included.
 - **Deferred Minor review findings, carried over:**
   - `/profile` lists every field as missing when the profile read fails;
   - links: `www.`/case variants count as two profiles; `?trk=` and `m.linkedin.com`
@@ -74,25 +73,19 @@ MODIFIED requirements ("Recent activity", "Sample data is marked") are synced in
 
 ## Next session starts with
 
-Feature 17, Analytics Charts with PostHog data. Read the Feature 17 section of
-`context/build-plan.md`, then `/opsx-propose` with `/architect`. Things to reconcile:
-
-- **Querying PostHog from the server** needs a personal API key or a query API, not the
-  project token. Check the env names and the PostHog skill
-  (`.claude/skills/integration-nextjs-app-router`) first.
-- **Event names:** `build-plan.md` says `job_found`; check which events the code really
-  captures (`job_search_started`, `company_researched`, …) and their properties.
-- **The charts are weekday Mon–Sun now**, while the plan says "last 30 days, group by day"
-  for Jobs Found. Decide.
-- **The jobs table could feed the charts without PostHog.** Surface that as a decision.
-- Then delete the last of `lib/dashboard-mock.ts` and the chart captions.
+Commit Feature 17 if not done (one line, e.g.
+`feat(dashboard): draw the charts from the user's own jobs`, staging `memory.md`). The
+build plan has nothing left. Ask the developer what is next: the deferred Minors, the open
+questions below, or new scope (a new `/opsx-explore`).
 
 ## Open questions
 
+- **A timestamp with no zone offset** would be parsed in the server's local time by
+  `Date.parse`. Nothing stores one today.
 - **A researched job with no company** shows in activity but is not counted in Companies
   Researched (Feature 15). Should the two cards agree?
-- **A dossier with `researchedAt` that `parseCompanyDossier` rejects** would be listed and
-  counted on the dashboard but show as unresearched on the job page. No code writes one.
+- **A dossier with `researchedAt` that `parseCompanyDossier` rejects** would be counted on
+  the dashboard but show as unresearched on the job page. No code writes one.
 - **`ECONNRESET` (uncaughtException) in the dev log** appears only when a page is torn
   down mid-request. The guess is the PostHog `/ingest` proxy.
 - **Generation with no key has no rate limit.**
@@ -116,18 +109,23 @@ Feature 17, Analytics Charts with PostHog data. Read the Feature 17 section of
 - **Scratchpad jiti harness** (re-create it if the scratchpad was cleared):
   - aliases: `@` → repo; `react-dom/server` → `<repo>/node_modules/react-dom/server.node.js`
     by path; `@/lib/insforge-server` → a fake module reading `globalThis.__fake`;
-  - `jsx: true`, and `globalThis.React = await jiti.import("react")`;
+  - `jsx: true`, `moduleCache: false`, and `globalThis.React = await jiti.import("react")`;
   - Next's dynamic-usage signal: `DynamicServerError` from
     `next/dist/client/components/hooks-server-context.js`;
-  - copy the runner into the repo root to run it, then delete it;
+  - copy the runner into the repo root as `.h-run.mjs` to run it, then delete it;
   - pass Windows paths (`C:\…`) to node, not `/c/…` or `/tmp`.
-- **Mutation-check harnesses:** break one rule in a backed-up copy, expect a failure,
-  restore.
-- **Browser pane:** read styles and text with `javascript_tool`. Reset any emulated
-  viewport with preset `desktop`. A `textContent` injection is a fast overflow test;
-  reload afterwards.
+  - Fake SDK chains are easiest as a `Proxy` whose `then` resolves per table and select.
+- **Mutation-check harnesses:** write a broken `.mut-<file>` copy beside the original, run
+  the suite against it, expect a failure, and delete it. Survivors that only write array
+  properties or are caught by a later guard are equivalent mutants; record them as such.
+- **Timezone tests:** run the suite under `TZ=UTC`, `Europe/Minsk`, `Pacific/Auckland` and
+  `America/Los_Angeles`. The Browser pane's browser runs at UTC+3.
+- **Browser pane:** read styles and text with `javascript_tool`. Wait with a
+  `MessageChannel` loop, since timers are throttled. Reset any emulated viewport with
+  preset `desktop`.
 - **Next 16's build prints no per-route sizes.**
-- **Line endings:** `context/`, `AGENTS.md`, `DESIGN.md`, `.impeccable/design.json`, the
-  dashboard page and the mock file are CRLF. Edit them with a node script that keeps the
-  EOL. `openspec/`, `memory.md` and newer files are LF.
+- **Line endings:** `context/`, `AGENTS.md`, `DESIGN.md`, `.impeccable/design.json`,
+  `types/index.ts` and the dashboard page are CRLF. Edit them with a node script that
+  keeps the EOL. `openspec/`, `memory.md`, `lib/dashboard-*.ts` and `AnalyticsCharts.tsx`
+  are LF.
 - Never print `.env.local` values. Never commit `backups/` or `.insforge/`.

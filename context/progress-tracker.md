@@ -6,9 +6,9 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ## Current Status
 
-**Phase:** Phase 5 — Dashboard
-**Last completed:** 16 Recent Activity — Real Data (change `add-dashboard-activity`)
-**Next:** 17 Analytics Charts — PostHog Data
+**Phase:** Phase 5 — Dashboard (complete)
+**Last completed:** 17 Analytics Charts — Real Data (change `add-dashboard-charts`)
+**Next:** All 17 build-plan features are done. Pick from the deferred Minors and open questions in `memory.md`.
 
 ---
 
@@ -44,11 +44,68 @@ Update this file after every completed feature. Any AI agent reading this should
 - [x] 14 Dashboard Page — Full UI
 - [x] 15 Stats Bar — Real Data
 - [x] 16 Recent Activity — Real Data
-- [ ] 17 Analytics Charts — PostHog Data
+- [x] 17 Analytics Charts — PostHog Data (built from the `jobs` table instead)
 
 ---
 
 ## Decisions Made During Build
+
+- **Feature 17 Analytics Charts (2026-12-07).** The three dashboard charts show the
+  signed-in user's own jobs, computed by the pure `computeDashboardCharts(rows, now)` in
+  `lib/dashboard-charts.ts` from **the same read as the stat cards**: the paged read moved
+  verbatim from `lib/dashboard-stats.ts` to `loadDashboardJobs` in `lib/dashboard-jobs.ts`,
+  and the page takes one `Date.now()` for both computations. `lib/dashboard-mock.ts` and
+  the last three "Sample data" captions are gone. No migration. OpenSpec change
+  `add-dashboard-charts`; its `design.md` holds D1–D5.
+
+  - **`/architect` resolutions (developer-approved):**
+    - **The `jobs` table, not PostHog.** The server's project token cannot query PostHog,
+      PostHog still holds `job_found` events for the 10 duplicates migration `005`
+      removed, and captures are fire-and-forget. Jobs count by `found_at`, research by
+      the dossier's `researchedAt` (per job, so re-research moves it to the newer day).
+    - **Five 20-point bands, 0–19 … 80–100%**, not the plan's 50–60 … 90–100%: 48 of the
+      63 scored jobs score below 50. Unscored jobs are in no band; a muted "N unscored jobs
+      not shown." line says how many.
+    - **The plan's windows**: Jobs Found the 30 days ending today, Research the 7 days ending
+      today, both rolling, oldest first. Subtitles "Last 30 days", "Last 7 days", "All time"
+      take the caption's slot.
+    - **UTC calendar days.** A server render has no timezone; an hour after midnight in
+      UTC+3 counts on the day before.
+    - **One shared read**, so cards and charts cannot disagree, and a failed read fails
+      both: dashes plus "Chart unavailable. Try reloading the page." on all three charts.
+  - **Changed during apply:**
+    - `react-hooks/purity` rejects `Date.now()` in a component body, so the page's
+      `summariseJobs` helper reads the clock outside render.
+    - The unscored line made Match Score 28px taller than Jobs Found, which sits in a
+      `col-span` wrapper and did not stretch; chart cards are now `h-full`.
+    - The 30-day axis uses `interval="preserveStartEnd"` `minTickGap={12}`: 5 labels at
+      375px, 15 at 1024 and 1440, no overlap or clipping measured; the weekly fallback was
+      not needed.
+    - `context/code-standards.md` said `job_found` / `company_researched` power the charts;
+      corrected, so nobody rebuilds the PostHog path.
+  - **Verified:** tsc, lint and build (`/dashboard` dynamic) pass. Scratchpad `jiti`
+    harness: 16 paging cases re-run against the moved read (7 of 8 mutations caught; the
+    survivor, no array check, is equivalent: a non-array throws into the catch and still
+    returns `null`); 20 chart cases, passing under TZ UTC, Europe/Minsk, Pacific/Auckland
+    and America/Los_Angeles (10 of 12 mutations caught; the two survivors write to
+    `values[-1]` / `values[NaN]`, array properties `.map` never reads, so equivalent);
+    22 render/page cases (9 of 9 mutations caught). Live in the Browser pane, 6 seconds
+    after a `run-raw-sql` count: 30 days (18 today, 0 elsewhere), 7 days (1 today, labels
+    Tue…Mon), bands 37 / 9 / 5 / 11 / 1, 10 unscored all equal; stat cards unchanged
+    (73 / 25% / 14 / 18); computed fills equal `--color-info`, `--color-success`,
+    `--color-accent`; no "Sample data"; no overflow at 375 or 1440.
+  - **Not verified live:** the unavailable, empty and all-unscored states (harness only),
+    and a month or year boundary (harness only).
+  - **Review:** `/feature-review` found 0 Critical, 0 Important, 1 Minor. The Minor is
+    deliberate scope: the `code-standards.md` correction above was not in the design's
+    file list. Attacked and held: hydration with the browser at UTC+3 (labels are server
+    props, no console errors); the moved read's paging (re-run, mutation-checked); cards
+    and charts disagreeing mid-search (one read, one clock); a failed read shown as empty
+    (harness, 3 unavailable charts plus dashes); the single-caller rule (same precedent as
+    `dashboard-stats` / `dashboard-activity`).
+  - **Open question:** a timestamp with no zone offset (`2026-12-07T23:30:00`) is parsed
+    by `Date.parse` in the server's local time. `found_at` is `timestamptz` and
+    `researchedAt` comes from `toISOString()`, so no stored value has that shape today.
 
 - **Feature 16 Recent Activity (2026-12-07).** The Recent Activity card lists the signed-in
   user's ten newest completed searches and researched jobs, merged newest first, read by

@@ -274,5 +274,20 @@ export type ActivityEntry =
   | { kind: "search"; id: string; jobCount: number; jobTitle: string; at: string }
   | { kind: "research"; id: string; company: string; at: string };
 
-/** One category on a dashboard chart: a weekday or a score band. */
+/** One category on a dashboard chart: a day or a score band. */
 export type ChartPoint = { label: string; value: number };
+
+/**
+ * The three dashboard charts, computed from the same jobs read as
+ * `DashboardStats`. Days are UTC calendar days, oldest first, ending today.
+ */
+export type DashboardCharts = {
+  /** 7 points: researched jobs per day, labelled by weekday ("Mon"). */
+  researchByDay: ChartPoint[];
+  /** 30 points: jobs first found per day, labelled by month and day ("Dec 7"). */
+  jobsByDay: ChartPoint[];
+  /** 5 points: scored jobs per band, 0–19% to 80–100%. */
+  scoreBands: ChartPoint[];
+  /** Jobs with no match score, counted in no band. */
+  unscoredJobs: number;
+};

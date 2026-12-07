@@ -260,8 +260,7 @@ All PostHog events must use these exact event names. Never invent new event name
 
 These four events are the only events in this project. Do not add more without updating this list first.
 
-`job_found` powers the Jobs Found Over Time and Match Score Distribution dashboard charts.
-`company_researched` powers the Company Research Activity dashboard chart.
+The dashboard charts do **not** read these events (Feature 17): they are computed from the `jobs` table, the same rows as the stat cards. PostHog keeps events for removed duplicates and drops fire-and-forget sends, so it cannot agree with the cards, and the server has no key that can query it.
 Always fire these with correct properties.
 
 **Wiring order:** these are product events tied to features that do not exist yet — each is added only when its owning feature is built (`job_search_started` / `job_found` with Adzuna discovery, `profile_completed` with the profile page, `company_researched` with the research agent). Do not add any of them ahead of its feature.
