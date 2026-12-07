@@ -11,7 +11,8 @@ and the developer's dump in `backups/` was restored into it: the schema, every r
 developer re-uploaded the CV. `.env.local`, `.insforge/` and the MCP env point at the new
 project. `backups/` is now in `.gitignore`.
 
-**OpenSpec change `call-openrouter-directly`** (not yet archived). The new project's AI
+**OpenSpec change `call-openrouter-directly`**, committed in `13857bd` and archived to
+`openspec/changes/archive/2026-12-07-call-openrouter-directly/`. The new project's AI
 gateway rejected every call (`AI_INVALID_API_KEY` on InsForge's own credential), so all
 model calls now go straight to OpenRouter with the developer's key.
 - **New:**
@@ -19,9 +20,8 @@ model calls now go straight to OpenRouter with the developer's key.
     adapter with the same `createAiClient().ai.chat.completions.create` surface.
   - `lib/pdf-links.ts`: LinkedIn and GitHub URLs from the PDF's link annotations, read
     with a bounded linear scanner.
-  - The change folder `openspec/changes/call-openrouter-directly/`. The proposal, the delta
-    spec `model-access` and `tasks.md` are complete; `design.md` holds D1–D8 and every
-    measurement.
+  - The main spec `openspec/specs/model-access/spec.md` (4 requirements, synced at archive).
+    The archived `design.md` holds D1–D8 and every measurement.
 - **Modified:**
   - `lib/env.ts`: `openRouterEnv()`.
   - Import lines in the matcher, research, stagehand, extract and generate.
@@ -80,14 +80,14 @@ model calls now go straight to OpenRouter with the developer's key.
 
 ## Current state
 
-- **Every OpenSpec task is ticked except 6.3**, which still needs this save and the
-  commit. 6.3 is ticked once the commit is made.
-- Lint, `tsc`, build and `openspec validate --all --strict` (6 specs) all pass.
+- **All 15 OpenSpec tasks are ticked, and the change is archived.** No change is active.
+- Lint, `tsc`, build and `openspec validate --all --strict` (6 specs, `model-access` included)
+  all pass.
 - **Live through the pane:** search scored 8/8, research produced a dossier, generation
   wrote the right tenses, and extraction filled both links. Each action added exactly one
   `ai_usage` row. Missing-key run: +0 for extraction, research and generation.
-- **Nothing is committed.** The developer commits directly on `main`, only when asked;
-  `memory.md` is staged with the work. Never commit `backups/` or `.insforge/`.
+- **Committed and pushed to `origin/main`.** The developer commits directly on `main`, only
+  when asked; `memory.md` is staged with the work. Never commit `backups/` or `.insforge/`.
 - **Dev DB:** 73 jobs, 10 of them unscored, left by the missing-key test search; they are
   scored the next time a search finds them. The `resume_extract` and `resume_generate`
   rows are from verification.
@@ -104,8 +104,7 @@ model calls now go straight to OpenRouter with the developer's key.
 
 ## Next session starts with
 
-Commit the change on `main`, with a one-line message. Then run `/opsx-archive
-call-openrouter-directly`. After that, Feature 14, the Dashboard Page with full UI: read
+Feature 14, the Dashboard Page with full UI: read
 the Feature 14 section of `context/build-plan.md` and `context/designs/dashboard.png`.
 
 ## Open questions
