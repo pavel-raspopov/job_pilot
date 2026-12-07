@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-07-31T18:05:41+03:00",
+  "generatedAt": "2026-12-07T15:30:00+03:00",
   "title": "Design System: JobPilot",
   "extensions": {
     "colorMeta": {
@@ -144,6 +144,30 @@
       "description": "Top navbar links: color-only active state, Iris for the current route.",
       "html": "<nav class=\"ds-nav\"><a class=\"ds-nav-link ds-nav-active\" href=\"#\">Dashboard</a><a class=\"ds-nav-link\" href=\"#\">Find Jobs</a><a class=\"ds-nav-link\" href=\"#\">Profile</a></nav>",
       "css": ".ds-nav { display: flex; gap: 24px; align-items: center; background: var(--color-surface, #ffffff); padding: 8px 24px; font-family: Inter, sans-serif; } .ds-nav-link { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--color-text-dark, #364153); text-decoration: none; transition: color 150ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-nav-link:hover { color: var(--color-text-primary, #101828); } .ds-nav-link:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--color-accent, #7c5cfc); border-radius: 4px; } .ds-nav-active { color: var(--color-accent, #7c5cfc); }"
+    },
+    {
+      "name": "Stat Card",
+      "kind": "custom",
+      "refersTo": "card",
+      "description": "Dashboard headline number. 14px medium Slate label, 30px semibold Ink value, then a 12px Faded Ink subtitle or a trend line. The trend chip is the 4px-radius badge exception (Meadow wash up; neutral Fog wash flat or down) and always carries its sign. No average reads as an em dash, never 0%.",
+      "html": "<dl class=\"ds-stat\"><dt class=\"ds-stat-label\">Total Jobs Found</dt><dd class=\"ds-stat-value\">284</dd><dd class=\"ds-stat-trend\"><span class=\"ds-chip\">+12%</span><span class=\"ds-stat-sub\">vs last week</span></dd></dl>",
+      "css": ".ds-stat { margin: 0; padding: 24px; background: var(--color-surface, #ffffff); border: 1px solid var(--color-border, #e7eaf3); border-radius: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.1), 0 1px 2px -1px rgba(0,0,0,0.1); font-family: Inter, sans-serif; } .ds-stat-label { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--color-text-secondary, #6a7282); } .ds-stat-value { margin: 8px 0 0; font-size: 30px; font-weight: 600; line-height: 36px; color: var(--color-text-primary, #101828); } .ds-stat-trend { margin: 12px 0 0; display: flex; align-items: center; gap: 8px; } .ds-chip { border-radius: 4px; padding: 2px 8px; font-size: 12px; font-weight: 500; line-height: 16px; background: var(--color-success-lightest, #ecfdf5); color: var(--color-success-darker, #009966); } .ds-stat-sub { font-size: 12px; line-height: 16px; color: var(--color-text-muted, #99a1af); }"
+    },
+    {
+      "name": "Activity Timeline",
+      "kind": "custom",
+      "refersTo": "list",
+      "description": "Recent Activity entries: a 16px tinted ring around an 8px dot on a Hairline connector, then a 14px medium Ink sentence and a 12px Faded Ink relative time. Meadow pair for a job search, Sky pair for a company research; the dot is decorative.",
+      "html": "<ol class=\"ds-tl\"><li class=\"ds-tl-item\"><span class=\"ds-tl-ring ds-tl-ring--search\"><span class=\"ds-tl-dot ds-tl-dot--search\"></span></span><div><p class=\"ds-tl-text\">Found 8 jobs for Frontend Engineer</p><time class=\"ds-tl-time\">Just now</time></div></li><li class=\"ds-tl-item\"><span class=\"ds-tl-ring ds-tl-ring--research\"><span class=\"ds-tl-dot ds-tl-dot--research\"></span></span><div><p class=\"ds-tl-text\">Researched Stripe</p><time class=\"ds-tl-time\">1 hour ago</time></div></li></ol>",
+      "css": ".ds-tl { list-style: none; margin: 0; padding: 0; font-family: Inter, sans-serif; } .ds-tl-item { display: flex; gap: 16px; padding-bottom: 24px; } .ds-tl-item:last-child { padding-bottom: 0; } .ds-tl-ring { margin-top: 2px; display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 9999px; } .ds-tl-ring--search { background: var(--color-success-light, #d0fae5); } .ds-tl-ring--research { background: var(--color-info-light, #dbeafe); } .ds-tl-dot { width: 8px; height: 8px; border-radius: 9999px; } .ds-tl-dot--search { background: var(--color-success-alt, #00bc7d); } .ds-tl-dot--research { background: var(--color-info, #61a8ff); } .ds-tl-text { margin: 0; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--color-text-primary, #101828); } .ds-tl-time { display: block; margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--color-text-muted, #99a1af); }"
+    },
+    {
+      "name": "Chart Card",
+      "kind": "custom",
+      "refersTo": "card",
+      "description": "A dashboard chart in an ordinary card: 16px semibold title, optional 'Sample data' caption right. Bars Sky (research) or Meadow (match scores) with 4px top corners; the jobs line is a 3px Iris stroke over a 20% Iris fade. Dashed Hairline horizontal grid, 12px Faded Ink axis text, no axis lines. Hidden from assistive tech, followed by an sr-only data table; empty data shows an icon and a sentence, never empty axes.",
+      "html": "<section class=\"ds-chart\"><div class=\"ds-chart-head\"><h2 class=\"ds-chart-title\">Company Research Activity</h2><p class=\"ds-chart-cap\">Sample data</p></div><div class=\"ds-chart-plot\"><span style=\"height:17%\"></span><span style=\"height:42%\"></span><span style=\"height:25%\"></span><span style=\"height:67%\"></span><span style=\"height:100%\"></span><span style=\"height:33%\"></span><span style=\"height:8%\"></span></div></section>",
+      "css": ".ds-chart { padding: 24px; background: var(--color-surface, #ffffff); border: 1px solid var(--color-border, #e7eaf3); border-radius: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.1), 0 1px 2px -1px rgba(0,0,0,0.1); font-family: Inter, sans-serif; } .ds-chart-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; } .ds-chart-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 24px; color: var(--color-text-primary, #101828); } .ds-chart-cap { margin: 0; font-size: 12px; font-weight: 500; color: var(--color-text-muted, #99a1af); } .ds-chart-plot { margin-top: 24px; height: 160px; display: flex; align-items: flex-end; gap: 12px; border-bottom: 1px dashed var(--color-border, #e7eaf3); background-image: repeating-linear-gradient(to top, transparent 0 39px, var(--color-border, #e7eaf3) 39px 40px); } .ds-chart-plot span { flex: 1; max-width: 40px; border-radius: 4px 4px 0 0; background: var(--color-info, #61a8ff); }"
     }
   ],
   "narrative": {

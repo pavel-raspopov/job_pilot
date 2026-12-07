@@ -853,6 +853,22 @@ Colors must be literal values (`'#101828'`) — a PDF has no CSS variables. Copy
 
 ---
 
+## recharts (dashboard charts)
+
+**Check first:** no recharts skill is installed (checked 2026-12-07). Read the typings in `node_modules/recharts/types/` — v3 differs from v2 training knowledge.
+
+Installed: `recharts@3.11.1` and `react-is@19.2.4`, both **exact pins**. 3.11.1 was the newest release at least two weeks old when added (Feature 14). **`react-is` is a recharts peer and must match the installed React version** — bump it in the same commit as `react`/`react-dom`. The `react-is@16` under `prop-types` is a separate nested copy; leave it.
+
+Working reference: `components/dashboard/AnalyticsCharts.tsx`.
+
+- **Client only.** Charts measure the DOM and use hooks, so the file is `"use client"`. Keep every chart in that one file so recharts stays out of other routes' bundles; pass plain `{ label, value }[]` props across the server/client boundary.
+- **Colours are theme variables**, passed as strings: `fill="var(--color-info)"`, `stroke="var(--color-accent)"`, gradient `stopColor="var(--color-accent)"`. SVG presentation attributes accept `var()`. A misspelt variable renders **black**, not an error — check computed `fill` in the browser.
+- **Sizing:** a fixed-height wrapper (`h-64`) holding `<ResponsiveContainer width="100%" height="100%" initialDimension={{ width: …, height: … }}>`. Without `initialDimension` the server render has no size and recharts logs a zero-size warning.
+- **Accessibility:** set `accessibilityLayer={false}` on the chart, put `aria-hidden="true"` on its wrapper, and follow it with an `sr-only` `<table>` (caption = chart title, one row per point). Screen readers then get the data once, as text.
+- **Empty data:** render an empty-state message instead of the chart when every value is zero or the array is empty — never empty axes.
+
+---
+
 ## pdf-parse (SUPERSEDED — send the PDF to the model instead; see OpenRouter above)
 
 **Check first:** Check AGENTS.md for an installed pdf-parse skill.

@@ -7,8 +7,8 @@ Update this file after every completed feature. Any AI agent reading this should
 ## Current Status
 
 **Phase:** Phase 5 — Dashboard
-**Last completed:** 13 Company Research Agent (change `add-company-research-agent`)
-**Next:** 14 Dashboard Page — Full UI
+**Last completed:** 14 Dashboard Page — Full UI (change `add-dashboard-page`)
+**Next:** 15 Stats Bar — Real Data
 
 ---
 
@@ -41,7 +41,7 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ### Phase 5 — Dashboard
 
-- [ ] 14 Dashboard Page — Full UI
+- [x] 14 Dashboard Page — Full UI
 - [ ] 15 Stats Bar — Real Data
 - [ ] 16 Recent Activity — Real Data
 - [ ] 17 Analytics Charts — PostHog Data
@@ -50,6 +50,52 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ## Decisions Made During Build
 
+- **Feature 14 Dashboard Page (2026-12-07).** `/dashboard` now renders the attention
+  banner, four stat cards, Recent Activity and three recharts charts. Everything but the
+  banner is sample data from `lib/dashboard-mock.ts` (deleted section by section in
+  Features 15–17), typed as `DashboardStats`, `ActivityEntry` and `ChartPoint` in
+  `types/index.ts`. OpenSpec change `add-dashboard-page`.
+
+  - **`/architect` resolutions:**
+    - The design's labels win over `build-plan.md`: **Jobs This Week** (not Cover Letters
+      Generated) and **Company Research Activity** (not Resume Tailoring Activity). No
+      feature writes tailoring or cover-letter data.
+    - Activity dots: one colour per entry type. A job search is success green, a company
+      research is info blue. The design's purple is not used.
+    - Every mock section carries a "Sample data" caption until its data is real.
+    - The banner was extracted to `components/profile/ProfileAttentionBanner.tsx`, shared
+      with `/profile`. Both pages decide from `getProfileCompletion(...).missingFields`,
+      never the stored `is_complete` flag.
+  - **recharts 3.11.1** (pinned exactly, plus `react-is` 19.2.4) is imported only by
+    `components/dashboard/AnalyticsCharts.tsx` (`"use client"`). The client-reference
+    manifests show its 442 KB chunk referenced by `/dashboard` alone.
+  - **Changed during apply:**
+    - The bottom row splits at `xl`, not `lg`: at 1024px the five score-band labels overlap.
+    - Axis ticks are 11px below `sm`. Chart margin `left: -12` (−16 clips "100"); the area
+      chart's X axis needs `padding` 16 each side or "Sun" is clipped.
+    - The banner stacks below `sm` (side by side it squeezed the text to ~127px at 375px).
+      This also changes `/profile` at phone width.
+    - The page container is `px-4 sm:px-8`, a dashboard-only override.
+    - The trend chip is `rounded-sm` (ui-rules Badges), not a pill.
+    - The build exposed the profile-read `catch` swallowing `cookies()`'s
+      dynamic-usage signal, which would let the page prerender without the banner.
+      `unstable_rethrow(err)` now runs first in the catch.
+  - **Review:** `/feature-review` found the trend chip picking its colour from the raw
+    value and its text from the rounded one, so +0.4 showed a green "0%". Both now come
+    from the rounded value (7-case render check, with the old logic failing the 0.4 case).
+    Two Minors were left: `/profile` lists every field when the profile read fails while
+    the dashboard hides the banner, and Recent Activity relies on its caller for order.
+  - **Verified:** lint, tsc, build and strict validate pass. In the Browser pane at 375,
+    1024 and 1440: layout, computed chart colours equal the tokens, empty states, the
+    sr-only tables, and the developer's real profile giving the same banner state on
+    either page.
+  - **Not verified live:** the incomplete-profile banner and the profile-read failure
+    path. The developer's saved profile is not edited, so both were checked by an
+    8-case scratchpad `jiti` harness through the page's own decision (complete, missing
+    phone, no row, db error, auth error, query throw, client throw, Next signal
+    rethrown), each with a failing control.
+  - **Observation:** the dev server logged `ECONNRESET` during scripted reloads in the
+    pane; plain navigation never reproduced it.
 - **Model calls go straight to OpenRouter (2026-12-07).** InsForge paused the original
   project and refused to restore it ("winding down"). The data moved to `job-pilot-2`
   from the `backups/` dump, but the new project's AI gateway rejected every call

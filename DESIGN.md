@@ -131,6 +131,15 @@ components:
     typography: "{typography.label}"
     rounded: "{rounded.full}"
     padding: "2px 8px"
+  trend-chip:
+    backgroundColor: "{colors.success-lightest}"
+    textColor: "{colors.success-darker}"
+    rounded: "{rounded.sm}"
+    padding: "2px 8px"
+  stat-card:
+    backgroundColor: "{colors.surface}"
+    rounded: "{rounded.xl}"
+    padding: "24px"
 ---
 
 # Design System: JobPilot
@@ -275,7 +284,19 @@ Inline 4px-tall full-pill progress bar next to the percentage number, on a Hairl
 
 ### Activity Dots (signature component)
 
-8px inner dot inside a 16px tinted outer ring with a white border; each activity type keeps its pair — Iris on Iris Wash (resume events), Sky on Sky wash (info events), Meadow on Meadow wash (job found).
+8px inner dot centred in a 16px tinted ring, on a 1px Hairline connector that runs between entries. **One pair per entry type:** Meadow on Meadow wash for a job search ("Found N jobs for …"), Sky on Sky wash for a company research ("Researched …"). Iris is not used — no feature produces resume or cover-letter activity. The dot is decorative; the sentence always says what happened.
+
+### Stat Cards
+
+Four white cards in a row (two at `sm`, four at `xl`), built as one `<dl>`: 14px medium Slate label, 30px semibold Ink number, then either a 12px Faded Ink subtitle or a trend line. The **trend chip** is the 4px-radius badge exception — Meadow wash with deep-Meadow text when up, the neutral Fog wash with Slate text when flat or down — and its text always carries the sign. An absent average shows an em dash, never 0%.
+
+### Charts
+
+Dashboard charts (recharts) sit in ordinary cards with a 16px semibold title. Bars are Sky (research activity) or Meadow (match-score distribution) with 4px top corners; the jobs line is a 3px Iris stroke over an Iris-to-transparent fill at 20% opacity. Grid lines are dashed Hairline, horizontal only; axis text is 12px Faded Ink with no axis or tick lines (11px below `sm`). Colours enter as `var(--color-…)` strings, never hex. Each chart is hidden from assistive technology and followed by a visually hidden data table; an empty or all-zero chart shows a centred icon and a Faded Ink sentence instead of empty axes.
+
+### Sample Data Caption
+
+While a section shows placeholder numbers it carries a 12px medium Faded Ink "Sample data" caption at the right of its header. It is removed section by section as real data arrives; it never appears on anything that already reflects the user's own data.
 
 ## Do's and Don'ts
 
@@ -284,7 +305,8 @@ Inline 4px-tall full-pill progress bar next to the percentage number, on a Hairl
 - **Do** route every color through a `@theme` token; the utility classes (`bg-accent`, `text-text-primary`) are the only way color enters a component.
 - **Do** keep cards white with 1px Hairline borders, 16px radius, 24px padding, and the `shadow-card` token.
 - **Do** use `rounded-md` (8px) and `px-4 py-2` on every button, and `focus:ring-1 focus:ring-accent` on every interactive control.
-- **Do** give every empty-able section a minimal empty state: Faded Ink text, optional icon, a CTA when a next action exists.
+- **Do** give every empty-able section a minimal empty state: Faded Ink text, optional icon, a CTA when a next action exists — charts included.
+- **Do** label placeholder numbers as "Sample data" until they are the user's own.
 - **Do** keep tables as white rows separated by Hairline borders with uppercase 12px column headers — no zebra striping.
 
 ### Don't:

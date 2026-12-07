@@ -244,3 +244,30 @@ export type JobListParams = {
   sort: JobSort;
   page: number;
 };
+
+/**
+ * The dashboard's four headline numbers (Feature 14 renders them from mock
+ * data; Feature 15 computes them). A `null` trend renders no chip; a `null`
+ * average renders "—", never 0%.
+ */
+export type DashboardStats = {
+  totalJobs: number;
+  totalJobsTrendPct: number | null;
+  /** 0–100. */
+  avgMatchRate: number | null;
+  avgMatchTrendPct: number | null;
+  companiesResearched: number;
+  jobsThisWeek: number;
+};
+
+/**
+ * One Recent Activity entry: a completed job search or a company research.
+ * `at` is an ISO timestamp. Feature 16 builds these from `agent_runs` and
+ * `jobs.company_research`.
+ */
+export type ActivityEntry =
+  | { kind: "search"; id: string; jobCount: number; jobTitle: string; at: string }
+  | { kind: "research"; id: string; company: string; at: string };
+
+/** One category on a dashboard chart: a weekday or a score band. */
+export type ChartPoint = { label: string; value: number };
