@@ -5,7 +5,6 @@
  * Each export is deleted, with its caption, by the feature that wires that
  * section to the signed-in user's real data:
  *
- * - `SAMPLE_STATS`                 → Feature 15 (Stats Bar — Real Data)
  * - `sampleActivity`               → Feature 16 (Recent Activity — Real Data)
  * - `SAMPLE_RESEARCH_BY_DAY`,
  *   `SAMPLE_JOBS_BY_DAY`,
@@ -13,16 +12,7 @@
  *
  * The values are the ones in `context/designs/dashboard.png`.
  */
-import type { ActivityEntry, ChartPoint, DashboardStats } from "@/types";
-
-export const SAMPLE_STATS: DashboardStats = {
-  totalJobs: 284,
-  totalJobsTrendPct: 12,
-  avgMatchRate: 82,
-  avgMatchTrendPct: 3,
-  companiesResearched: 35,
-  jobsThisWeek: 28,
-};
+import type { ActivityEntry, ChartPoint } from "@/types";
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;

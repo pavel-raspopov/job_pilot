@@ -7,8 +7,8 @@ Update this file after every completed feature. Any AI agent reading this should
 ## Current Status
 
 **Phase:** Phase 5 — Dashboard
-**Last completed:** 14 Dashboard Page — Full UI (change `add-dashboard-page`)
-**Next:** 15 Stats Bar — Real Data
+**Last completed:** 15 Stats Bar — Real Data (change `add-dashboard-stats`)
+**Next:** 16 Recent Activity — Real Data
 
 ---
 
@@ -42,7 +42,7 @@ Update this file after every completed feature. Any AI agent reading this should
 ### Phase 5 — Dashboard
 
 - [x] 14 Dashboard Page — Full UI
-- [ ] 15 Stats Bar — Real Data
+- [x] 15 Stats Bar — Real Data
 - [ ] 16 Recent Activity — Real Data
 - [ ] 17 Analytics Charts — PostHog Data
 
@@ -50,6 +50,51 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ## Decisions Made During Build
 
+- **Feature 15 Stats Bar (2026-12-07).** The four stat cards show the signed-in user's
+  own numbers, read by `lib/dashboard-stats.ts`: a paged read of `id, match_score,
+  found_at, company` and `researched_at:company_research->>researchedAt` (the dossier never
+  leaves the database), then a pure `computeDashboardStats(rows, now)`. `SAMPLE_STATS` and
+  the stats Sample data caption are gone. No migration. OpenSpec change
+  `add-dashboard-stats`; its `design.md` holds D1–D6.
+
+  - **`/architect` resolutions:**
+    - **Companies Researched counts distinct companies** (trimmed, case-insensitive), not
+      researched jobs as `build-plan.md` said: the label wins. Live: 15 jobs, 14 companies.
+    - **Total Jobs trend is growth of the total** against the total 7 days ago, `null`
+      ("All time") when that was 0. A week-on-week count would repeat Jobs This Week.
+    - **Avg. Match Rate trend is in percentage points** (`avgMatchTrendPoints`, renamed
+      from `…Pct`), still rendered "+3%" as the design shows. `null` when no job found
+      by then was scored.
+    - **"This week" is the rolling `now − 7 days` on `found_at`**; a job at exactly the
+      boundary belongs to "a week ago". The subtitle reads "Last 7 days".
+    - **Computed in code, not SQL.** No RPC or migration on a backend that is winding down.
+  - **Paging is against the exact count**, advancing by rows actually received, so the
+    read is complete whatever PostgREST's row cap is (unknown; one account cannot reach
+    it). No count with rows, fewer unique rows than the count, or 50 requests ends the
+    read as a failure.
+  - **A failed read renders `—` on every card and "Stats unavailable"**, never zeros. The
+    page now reads the session once and runs the profile and stats loaders with
+    `Promise.all`; each keeps its own catch with `unstable_rethrow(err)` first.
+  - **Verified:** lint, tsc, build (`/dashboard` dynamic) and strict validate pass. A
+    scratchpad `jiti` harness ran 30 computation/loader cases (each rule with a broken
+    control; fake clients capping pages at 1000 and 300; no count; early empty page; insert
+    and delete mid-read; error; throw; Next signal rethrown) and 21 render/page cases
+    (zero, real and failed states; chip rounding; session error and throw; jobs error
+    leaving the banner alone).
+    Live in the Browser pane: 73 / 25% / 14 / 18 with +33% and -3% equal a `run-raw-sql`
+    count taken in the same second (the points trend is -2.5007, so -3 is correct);
+    activity and charts keep their 4 captions; no overflow at 375 or 1440.
+  - **Review:** `/feature-review` found four Minors, all fixed:
+    - A search saving jobs during a multi-page read could push an existing row onto the
+      next page, read twice, and the read stopped at `count` rows received, one job short
+      (2000 rows at a 1000 cap read 1999, 900 at a 300 cap read 899; reproduced against a
+      copy of the old rule). The read now stops early only when every row was unique.
+    - The trend chip rounded halves unevenly (`Math.round(-2.5)` is -2, +2.5 is +3). It
+      now rounds the magnitude: -2.5 reads "-3%".
+    - A cast in the row parser became a local `isRecord` guard, like every sibling parser.
+    - The ui-registry Dashboard Page entry now describes the session read and both loaders.
+  - **Not verified live:** the failed and zero-job states (harness only), and the cards
+    moving after a search (optional task 3.3, not run).
 - **Feature 14 Dashboard Page (2026-12-07).** `/dashboard` now renders the attention
   banner, four stat cards, Recent Activity and three recharts charts. Everything but the
   banner is sample data from `lib/dashboard-mock.ts` (deleted section by section in

@@ -119,6 +119,8 @@
 │   ├── parse-profile.ts                   → Untrusted `profiles` row → Profile
 │   ├── parse-job.ts                       → Untrusted `jobs` row → Job
 │   ├── job-list-params.ts                 → Find Jobs list URL contract: parse + write (see note below)
+│   ├── dashboard-stats.ts                 → Dashboard stat cards: paged `jobs` read + pure computation
+│   ├── dashboard-mock.ts                  → TEMPORARY sample activity + chart data (deleted by Features 16–17)
 │   └── utils.ts                           → Shared utility functions
 └── types/
     └── index.ts                           → Global TypeScript types

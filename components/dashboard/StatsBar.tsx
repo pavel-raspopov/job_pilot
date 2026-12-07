@@ -19,10 +19,11 @@ function formatCount(n: number): string {
 /**
  * The chip's text carries the sign, so colour is never the only signal. Colour
  * and text both come from the rounded value: +0.4 reads "0%" and must not be
- * green. `+ 0` turns Math.round's -0 into 0.
+ * green. Halves round away from zero, so -2.5 and +2.5 read "-3%" and "+3%"
+ * (Math.round alone gives -2 for -2.5). `+ 0` turns -0 into 0.
  */
 function TrendLine({ pct }: { pct: number }) {
-  const rounded = Math.round(pct) + 0;
+  const rounded = Math.sign(pct) * Math.round(Math.abs(pct)) + 0;
   return (
     <dd className="mt-3 flex items-center gap-2">
       <span className={rounded > 0 ? TREND_UP_CLASS : TREND_FLAT_CLASS}>
@@ -56,31 +57,42 @@ function StatCard({
 }
 
 /**
- * The dashboard's four headline numbers. Presentational: the page decides
- * where the numbers come from (sample data until Feature 15).
+ * The dashboard's four headline numbers. Presentational: the page reads them.
+ *
+ * `null` means the user's jobs could not be read. Every card then shows a dash
+ * with no chip, and a notice says so — never zeros, which would read as a real
+ * empty account.
  */
-export function StatsBar({ stats }: { stats: DashboardStats }) {
+export function StatsBar({ stats }: { stats: DashboardStats | null }) {
+  const failed = stats === null;
   const avg =
-    stats.avgMatchRate === null ? "—" : `${Math.round(stats.avgMatchRate)}%`;
+    stats === null || stats.avgMatchRate === null
+      ? "—"
+      : `${Math.round(stats.avgMatchRate)}%`;
+  const count = (n: number | undefined) =>
+    n === undefined ? "—" : formatCount(n);
+  const totalTrend = stats?.totalJobsTrendPct ?? null;
+  const avgTrend = stats?.avgMatchTrendPoints ?? null;
 
   return (
     <section aria-labelledby="dashboard-stats-heading">
-      <div className="mb-2 flex items-center justify-between">
-        <h2 id="dashboard-stats-heading" className="sr-only">
-          Stats
-        </h2>
-        {/* Removed by Feature 15, when these numbers become the user's own. */}
-        <p className="ml-auto text-xs font-medium text-text-muted">Sample data</p>
-      </div>
+      <h2 id="dashboard-stats-heading" className="sr-only">
+        Stats
+      </h2>
+      {failed ? (
+        <p className="mb-2 text-right text-xs font-medium text-text-muted">
+          Stats unavailable
+        </p>
+      ) : null}
       <dl className="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Total Jobs Found"
-          value={formatCount(stats.totalJobs)}
+          value={count(stats?.totalJobs)}
           footer={
-            stats.totalJobsTrendPct === null ? (
+            totalTrend === null ? (
               <Subtitle text="All time" />
             ) : (
-              <TrendLine pct={stats.totalJobsTrendPct} />
+              <TrendLine pct={totalTrend} />
             )
           }
         />
@@ -88,22 +100,22 @@ export function StatsBar({ stats }: { stats: DashboardStats }) {
           label="Avg. Match Rate"
           value={avg}
           footer={
-            stats.avgMatchTrendPct === null ? (
+            avgTrend === null ? (
               <Subtitle text="Across scored jobs" />
             ) : (
-              <TrendLine pct={stats.avgMatchTrendPct} />
+              <TrendLine pct={avgTrend} />
             )
           }
         />
         <StatCard
           label="Companies Researched"
-          value={formatCount(stats.companiesResearched)}
+          value={count(stats?.companiesResearched)}
           footer={<Subtitle text="Total researched" />}
         />
         <StatCard
           label="Jobs This Week"
-          value={formatCount(stats.jobsThisWeek)}
-          footer={<Subtitle text="New this week" />}
+          value={count(stats?.jobsThisWeek)}
+          footer={<Subtitle text="Last 7 days" />}
         />
       </dl>
     </section>

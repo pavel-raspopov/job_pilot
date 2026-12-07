@@ -246,16 +246,21 @@ export type JobListParams = {
 };
 
 /**
- * The dashboard's four headline numbers (Feature 14 renders them from mock
- * data; Feature 15 computes them). A `null` trend renders no chip; a `null`
+ * The dashboard's four headline numbers, computed by `computeDashboardStats`
+ * from the signed-in user's jobs. A `null` trend renders no chip; a `null`
  * average renders "—", never 0%.
  */
 export type DashboardStats = {
   totalJobs: number;
+  /** Percent growth of the total since 7 days ago. */
   totalJobsTrendPct: number | null;
   /** 0–100. */
   avgMatchRate: number | null;
-  avgMatchTrendPct: number | null;
+  /**
+   * Change of the average since 7 days ago, in percentage points (not a
+   * relative percent). Rendered as "+3%", the way the design shows it.
+   */
+  avgMatchTrendPoints: number | null;
   companiesResearched: number;
   jobsThisWeek: number;
 };
