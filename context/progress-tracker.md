@@ -7,8 +7,8 @@ Update this file after every completed feature. Any AI agent reading this should
 ## Current Status
 
 **Phase:** Phase 5 — Dashboard
-**Last completed:** 15 Stats Bar — Real Data (change `add-dashboard-stats`)
-**Next:** 16 Recent Activity — Real Data
+**Last completed:** 16 Recent Activity — Real Data (change `add-dashboard-activity`)
+**Next:** 17 Analytics Charts — PostHog Data
 
 ---
 
@@ -43,12 +43,64 @@ Update this file after every completed feature. Any AI agent reading this should
 
 - [x] 14 Dashboard Page — Full UI
 - [x] 15 Stats Bar — Real Data
-- [ ] 16 Recent Activity — Real Data
+- [x] 16 Recent Activity — Real Data
 - [ ] 17 Analytics Charts — PostHog Data
 
 ---
 
 ## Decisions Made During Build
+
+- **Feature 16 Recent Activity (2026-12-07).** The Recent Activity card lists the signed-in
+  user's ten newest completed searches and researched jobs, merged newest first, read by
+  `lib/dashboard-activity.ts`. It makes two parallel reads, each ordered in the database
+  and capped at 10, then runs a pure `buildActivityEntries(runs, research, limit)`.
+  `sampleActivity` and the activity Sample data caption are gone; only the three charts
+  keep sample data. No migration. OpenSpec change `add-dashboard-activity`; its
+  `design.md` holds D1–D6.
+
+  - **`/architect` resolutions:**
+    - **`agent_runs` has no `created_at`.** Search entries are timed by `completed_at`;
+      research entries by the dossier's `researchedAt`.
+    - **Completed runs only.** Failed and running searches get no entry: the card keeps its
+      two dot colours. Live: 13 completed, 5 failed.
+    - **"Found N new jobs for {title}"**, not the design's "Found X jobs". `jobs_found`
+      counts newly saved jobs, so a re-search records 0 (4 of 13 runs). Zero runs stay
+      listed.
+    - **Ten entries**, the cap `RecentActivity` already had.
+  - **Ten newest from each source is enough**: the overall ten newest are always among
+    them, so there is no paging. Research is ordered by the JSON path
+    `company_research->>researchedAt` with `nullsFirst: false` (probed: the SDK
+    serialises it to `.desc.nullslast` and PostgREST accepts it). Times are compared
+    parsed: `completed_at` comes back as `…+00:00` and `researchedAt` as `…Z`.
+  - **Either read failing fails the card**: "Activity unavailable. Try reloading the
+    page.", with no Find Jobs link, never the empty state. Malformed rows (no time, a blank
+    title, a `jobs_found` that is not a non-negative integer) are dropped.
+  - **Re-research keeps one entry per job**, at the newer time; a history would need a
+    migration.
+  - **Verified:** tsc, lint and build (`/dashboard` dynamic) pass. A scratchpad `jiti`
+    harness ran 45 merge/loader cases; eight mutations of the module (no tie-break,
+    negative counts, either error ignored, no rethrow, oldest first, no-company rows
+    dropped, no `id` tie-break) each failed it. A further 30 render/page cases covered entries, singular, zero, empty and failed states,
+    no session, and an activity or jobs failure leaving the banner alone. Live in the
+    Browser pane: all ten entries (sentence, order, `dateTime`) equal a `run-raw-sql`
+    merge taken in the same minute; dots success/info; charts keep their 3 captions; no
+    overflow at 375 or 1440.
+  - **Review:** `/feature-review` found one Important and two Minors, all fixed:
+    - **Research on a job with no company was dropped** (Important). The first design
+      treated a blank company as malformed, but research supports such jobs and Adzuna
+      saves a missing employer as `null`. The entry now reads "Researched Company not
+      provided" (`COMPANY_NOT_PROVIDED`, as Find Jobs and the job page show it).
+    - **A 100-character title with no spaces widened the phone layout to 804px.** The fix
+      is `wrap-anywhere`, not `break-words`: the card is a grid item, which grows to its
+      content's min-content width, and only `overflow-wrap: anywhere` lowers that. Live:
+      a 99-character title and a 120-character company stay inside a 375px page.
+    - **Equal times at the ten-row cutoff could fetch different rows per render.** Both
+      reads now also order by `id`, matching the merge's tie-break; the two-key order
+      was probed against PostgREST.
+  - **Not verified live:** "Researched Company not provided" (no such job is researched;
+    harness only), the "Found 0 new jobs" and singular wording (no zero or one-job
+    run is among the user's ten newest; harness only), the failed and empty states
+    (harness only), and a new entry appearing after a search (optional task 3.3, not run).
 
 - **Feature 15 Stats Bar (2026-12-07).** The four stat cards show the signed-in user's
   own numbers, read by `lib/dashboard-stats.ts`: a paged read of `id, match_score,

@@ -4,11 +4,11 @@ import { createInsforgeServer } from "@/lib/insforge-server";
 import { parseProfileRow } from "@/lib/parse-profile";
 import { getProfileCompletion } from "@/lib/profile-completion";
 import { loadDashboardStats } from "@/lib/dashboard-stats";
+import { loadDashboardActivity } from "@/lib/dashboard-activity";
 import {
   SAMPLE_JOBS_BY_DAY,
   SAMPLE_MATCH_SCORE_BANDS,
   SAMPLE_RESEARCH_BY_DAY,
-  sampleActivity,
 } from "@/lib/dashboard-mock";
 import {
   EMPTY_COMPLETION_INPUT,
@@ -91,23 +91,16 @@ async function loadMissingProfileFields({
   }
 }
 
-/**
- * Outside the component so the clock read is not part of render. A server
- * component renders once per request, so one read per request is the intent.
- */
-function loadSampleActivity() {
-  return sampleActivity(Date.now());
-}
-
 export default async function DashboardPage() {
   const session = await loadSession();
-  // Each loader catches its own failure, so one never takes down the other.
-  const [missingFields, stats] = session
+  // Each loader catches its own failure, so one never takes down another.
+  const [missingFields, stats, activity] = session
     ? await Promise.all([
         loadMissingProfileFields(session),
         loadDashboardStats(session.insforge, session.userId),
+        loadDashboardActivity(session.insforge, session.userId),
       ])
-    : [null, null];
+    : [null, null, null];
   const showBanner = missingFields !== null && missingFields.length > 0;
 
   return (
@@ -127,10 +120,10 @@ export default async function DashboardPage() {
 
         <StatsBar stats={stats} />
 
-        {/* Sample data until Features 16 (activity) and 17 (charts). */}
+        {/* Charts show sample data until Feature 17. */}
 
         <div className="grid gap-6 lg:grid-cols-2">
-          <RecentActivity entries={loadSampleActivity()} />
+          <RecentActivity entries={activity} />
           <ResearchActivityChart data={SAMPLE_RESEARCH_BY_DAY} />
         </div>
 

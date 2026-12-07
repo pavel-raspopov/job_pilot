@@ -22,15 +22,21 @@ const DOT_CLASS: Record<ActivityEntry["kind"], string> = {
 function describe(entry: ActivityEntry): string {
   if (entry.kind === "research") return `Researched ${entry.company}`;
   const noun = entry.jobCount === 1 ? "job" : "jobs";
-  return `Found ${entry.jobCount} ${noun} for ${entry.jobTitle}`;
+  return `Found ${entry.jobCount} new ${noun} for ${entry.jobTitle}`;
 }
 
 /**
- * The newest activity entries as a timeline. The dot is decorative: the
- * sentence alone says what happened. At most ten entries are shown.
+ * The newest activity entries as a timeline, in the order given: the loader
+ * sorts. The dot is decorative: the sentence alone says what happened. At most
+ * ten entries are shown. `null` means the activity could not be read, which
+ * is never shown as "no activity".
  */
-export function RecentActivity({ entries }: { entries: ActivityEntry[] }) {
-  const shown = entries.slice(0, 10);
+export function RecentActivity({
+  entries,
+}: {
+  entries: ActivityEntry[] | null;
+}) {
+  const shown = entries === null ? null : entries.slice(0, 10);
 
   return (
     <section
@@ -44,11 +50,19 @@ export function RecentActivity({ entries }: { entries: ActivityEntry[] }) {
         >
           Recent Activity
         </h2>
-        {/* Removed by Feature 16, when entries come from the user's own runs. */}
-        <p className="text-xs font-medium text-text-muted">Sample data</p>
       </div>
 
-      {shown.length === 0 ? (
+      {shown === null ? (
+        <div className="px-6 py-16 text-center">
+          <Activity
+            className="mx-auto h-6 w-6 text-text-muted"
+            aria-hidden="true"
+          />
+          <p className="mt-3 text-sm text-text-muted">
+            Activity unavailable. Try reloading the page.
+          </p>
+        </div>
+      ) : shown.length === 0 ? (
         <div className="px-6 py-16 text-center">
           <Activity
             className="mx-auto h-6 w-6 text-text-muted"
@@ -74,8 +88,8 @@ export function RecentActivity({ entries }: { entries: ActivityEntry[] }) {
               <span aria-hidden="true" className={DOT_RING_CLASS[entry.kind]}>
                 <span className={DOT_CLASS[entry.kind]} />
               </span>
-              <div>
-                <p className="text-sm font-medium text-text-primary">
+              <div className="min-w-0">
+                <p className="wrap-anywhere text-sm font-medium text-text-primary">
                   {describe(entry)}
                 </p>
                 <time
