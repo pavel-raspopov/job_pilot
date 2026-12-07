@@ -84,7 +84,13 @@ Update this file after every completed feature. Any AI agent reading this should
   - **UI:** mobile nav menu; section-prefix active state; PostHog identify sends the user
     id only (no email); proxy skips `/ingest` and images (refresh race); `text-muted`
     and `error` darkened to WCAG AA; the fabricated homepage testimonial replaced by a
-    "How it works" section; dead Terms/Privacy links removed.
+    "How it works" section; dead Terms/Privacy links removed. The homepage's
+    `agent-log.png` mock-up advertised features that do not exist (resume tailoring,
+    cover letters), so it is replaced by `research-dossier.png`, a real dossier
+    screenshot cropped above the profile-specific sections.
+  - **Repo for portfolio:** generated skill trees and `memory.md` are untracked;
+    `.agents/**` is `linguist-vendored`; the README credits the JavaScript Mastery
+    course for the brief, the mock-ups and the homepage artwork.
   - **InsForge platform findings, both measured.** (1) DDL run through `run-raw-sql` does
     NOT reload the API's schema cache, and `NOTIFY pgrst` does not reach it; apply schema
     changes through the migrations API (`insforge db migrations up`, or POST

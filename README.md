@@ -146,6 +146,13 @@ production build, live database checks and a manual click-through, recorded in
 - Company research is limited per user per day, because each run uses a paid
   remote browser session and model calls.
 
+## Credits
+
+The project started from a JavaScript Mastery course. The product brief, the UI
+mockups in [`context/designs/`](context/designs/) and the homepage artwork come
+from it, and several of the agent skills are adapted from JavaScript Mastery's
+open-source collection (sources in [`skills-lock.json`](skills-lock.json)).
+
 ## License
 
 [MIT](LICENSE)

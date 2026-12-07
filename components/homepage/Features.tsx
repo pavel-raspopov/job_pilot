@@ -93,10 +93,10 @@ export function Features() {
         <div className="max-w-[1440px] mx-auto px-8 grid grid-cols-1 lg:grid-cols-2 gap-16 items-center">
           <div className="order-2 lg:order-1 flex justify-center lg:justify-start">
             <Image
-              src="/images/agent-log.png"
-              alt="JobPilot agent log showing automated job search activity"
-              width={560}
-              height={320}
+              src="/images/research-dossier.png"
+              alt="A company research dossier: overview, tech stack, culture and why the role matters"
+              width={703}
+              height={464}
               className="w-full max-w-lg rounded-2xl shadow-md border border-border"
             />
           </div>
