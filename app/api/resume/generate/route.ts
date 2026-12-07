@@ -7,7 +7,8 @@ import {
   recordAiCall,
   retryAfterPhrase,
 } from "@/lib/ai-rate-limit";
-import { createAiClient } from "@/lib/insforge-ai";
+import { createAiClient } from "@/lib/ai-client";
+import { openRouterEnv } from "@/lib/env";
 import { createInsforgeServer } from "@/lib/insforge-server";
 import { parseProfileRow } from "@/lib/parse-profile";
 import { getProfileCompletion } from "@/lib/profile-completion";
@@ -20,37 +21,40 @@ import {
 } from "./resume-document";
 
 /**
- * Model used to rewrite stored profile text into resume prose, brokered by the
- * InsForge AI gateway.
+ * Model used to rewrite stored profile text into resume prose, brokered by
+ * OpenRouter (`lib/ai-client.ts`).
  *
  * Unlike extraction, this task never handles identity fields — the tool schema
  * below carries prose only — so a weaker model produces flat writing rather
- * than a misspelled name, and the bar is correspondingly lower. Measured
- * head-to-head on the fixture profile (2 roles), token counts from the
- * gateway's own `usage`:
+ * than a misspelled name. The one rule a weak model breaks is tense: the
+ * prompt asks for past tense with **present tense for a currently-held role**.
+ * Writing the current job in the past tense reads as though the candidate has
+ * already left, the kind of error a recruiter notices.
  *
- *   google/gemini-2.5-flash       779 in / 264 out   ~$0.00089   <- chosen
- *   google/gemini-2.5-flash-lite  779 in / 254 out   ~$0.00018
+ * Measured 2026-12-07 on the live profile (one current role, one past):
  *
- * Both produced 8 usable bullets on one page with a sound summary, and
- * flash-lite is ~5x cheaper. Flash wins on one specific point: the prompt asks
- * for past tense with **present tense for a currently-held role**, and only
- * flash obeyed it. flash-lite wrote the current job in the past tense, which
- * reads as though the candidate has already left — the kind of error a
- * recruiter notices.
+ *   google/gemini-3.7-flash       both roles right 5/5  ~7 s   ~$0.005  <- chosen
+ *   google/gemini-3.8-flash       both roles right 2/2  ~12 s  ~$0.007
+ *   google/gemini-3.5-flash-lite  one tense for every role, run to run
+ *   google/gemini-3.1-flash-lite  base form for every role
+ *   google/gemini-2.5-flash-lite  past tense for every role
+ *   openai/gpt-4.1-mini           past tense for every role
  *
- * At ~$0.00089 the free plan's $1/month covers roughly 1,100 generations, so
- * there is no cost pressure to accept that. Revisit if volume changes.
+ * No prompt wording fixed the non-reasoning tiers (1 of 5 at best). The
+ * reasoning models obey the original prompt but spend ~1,000 tokens thinking
+ * first, hence the larger cap below. google/gemini-2.5-flash, the 2026-08
+ * pick, is retired on OpenRouter.
  */
-const GENERATION_MODEL = "google/gemini-2.5-flash";
+const GENERATION_MODEL = "google/gemini-3.7-flash";
 
 /**
- * Caps output, the dominant cost driver. A summary plus three roles of four
- * bullets runs a few hundred tokens; this leaves generous headroom while
- * bounding the worst case. Truncation breaks the tool-call JSON, which falls
- * back to stored profile text rather than yielding a half-written resume.
+ * Caps output, the dominant cost driver. Reasoning tokens count against it:
+ * the live profile used 1,076-1,363 in all (a few hundred of them prose), so
+ * this leaves ~2.2x headroom and bounds the worst case near 1.2 cents.
+ * Truncation breaks the tool-call JSON, which falls back to stored profile
+ * text rather than yielding a half-written resume.
  */
-const GENERATION_MAX_TOKENS = 1024;
+const GENERATION_MAX_TOKENS = 3072;
 
 /** Signed URL lifetime for the download link. Deliberately short-lived. */
 const SIGNED_URL_TTL_SECONDS = 300;
@@ -64,7 +68,7 @@ const GENERATED_RESUME_FILENAME = "generated-resume.pdf";
  * — which has no limit — passes every test. This is the failure mode Feature
  * 07 hit; every AI route needs the export.
  *
- * Must stay >= AI_TIMEOUT_MS (lib/insforge-ai.ts) and within the hosting
+ * Must stay >= AI_TIMEOUT_MS (lib/ai-client.ts) and within the hosting
  * plan's ceiling.
  */
 export const maxDuration = 120;
@@ -227,7 +231,7 @@ function fail(error: string): NextResponse {
 }
 
 /**
- * Asks the gateway for rewritten prose. Never throws: any failure returns an
+ * Asks the model for rewritten prose. Never throws: any failure returns an
  * empty result and the document renders from stored profile text instead
  * (design decision 3 — a failed rewrite degrades to plain-but-correct).
  */
@@ -374,26 +378,43 @@ export async function POST(): Promise<NextResponse> {
       return fail(INCOMPLETE_ERROR);
     }
 
-    // After the completeness gate, so an incomplete profile still gets the
-    // message that actually helps. Everything below this line is billed.
-    const verdict = await checkAiRateLimit(
-      insforge,
-      userId,
-      AI_ROUTE.resumeGenerate,
-    );
-    if (!verdict.allowed) {
-      return fail(
-        `${RATE_LIMIT_ERROR} Please try again ${retryAfterPhrase(
-          verdict.retryAfterSeconds,
-        )}.`,
+    // A missing model key is a configuration fault, not the user's. Generation
+    // never needed the model to succeed (design decision 3), so the document is
+    // rendered from stored text — with no allowance check, no charge and no
+    // model call. The log names the variable only, never a value.
+    let modelConfigured = true;
+    try {
+      openRouterEnv();
+    } catch (error) {
+      modelConfigured = false;
+      console.error(
+        "[api/resume/generate] OpenRouter is not configured; rendering from stored text",
+        error,
       );
     }
 
-    // Recorded before the call, not after: the rewrite is billed even when it
-    // fails and the document falls back to stored profile text.
-    await recordAiCall(insforge, userId, AI_ROUTE.resumeGenerate);
+    if (modelConfigured) {
+      // After the completeness gate, so an incomplete profile still gets the
+      // message that actually helps. Everything below this line is billed.
+      const verdict = await checkAiRateLimit(
+        insforge,
+        userId,
+        AI_ROUTE.resumeGenerate,
+      );
+      if (!verdict.allowed) {
+        return fail(
+          `${RATE_LIMIT_ERROR} Please try again ${retryAfterPhrase(
+            verdict.retryAfterSeconds,
+          )}.`,
+        );
+      }
 
-    const prose = await rewriteProse(profile);
+      // Recorded before the call, not after: the rewrite is billed even when it
+      // fails and the document falls back to stored profile text.
+      await recordAiCall(insforge, userId, AI_ROUTE.resumeGenerate);
+    }
+
+    const prose: ResumeProse = modelConfigured ? await rewriteProse(profile) : {};
     const buffer = await renderResumePdf(profile, prose);
 
     // `upload()` takes File | Blob, not a Node Buffer — which is exactly what

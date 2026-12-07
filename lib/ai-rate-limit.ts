@@ -3,9 +3,9 @@ import type { createInsforgeServer } from "@/lib/insforge-server";
 type InsforgeServerClient = Awaited<ReturnType<typeof createInsforgeServer>>;
 
 /**
- * Per-user rate limiting for routes that call the InsForge AI gateway.
+ * Per-user rate limiting for routes that call a model (OpenRouter, `lib/ai-client.ts`).
  *
- * Every gateway call is billed, and the client-side in-flight ref guards stop an
+ * Every model call is billed, and the client-side in-flight ref guards stop an
  * accidental double click but nothing else: an authenticated user can still loop
  * `POST /api/resume/generate` directly and spend the plan's credit. The limit
  * therefore has to be enforced where the money is spent.
@@ -42,7 +42,7 @@ type Limit = {
  * A user extracts from their resume once or twice and generates a handful of
  * times while tuning their profile; ten an hour is far more than that. The
  * ceiling it puts on abuse is what matters: extraction is the dearer of the two
- * because it makes *two* gateway calls (readability probe plus extraction), so
+ * because it makes *two* model calls (readability probe plus extraction), so
  * ten of each per hour caps a single account at roughly $0.026 an hour against
  * the free plan's $1 a month.
  */
@@ -51,7 +51,7 @@ const LIMITS: Record<AiRoute, Limit> = {
   resume_generate: { windowSeconds: 3600, max: 10 },
   /**
    * Counts SEARCHES, not listings: one search scores all ten of its results in a
-   * single batched gateway call, so ten an hour is normally ten billed calls, the
+   * single batched model call, so ten an hour is normally ten billed calls, the
    * same ceiling as the two routes above.
    *
    * The ceiling is twenty in the worst case: `scoreJobs` retries once when a

@@ -9,7 +9,7 @@ import {
   reserveAiCall,
   retryAfterPhrase,
 } from "@/lib/ai-rate-limit";
-import { browserbaseEnv } from "@/lib/env";
+import { browserbaseEnv, openRouterEnv } from "@/lib/env";
 import { createInsforgeServer } from "@/lib/insforge-server";
 import { parseJobRow } from "@/lib/parse-job";
 import { parseProfileRow } from "@/lib/parse-profile";
@@ -20,7 +20,7 @@ import type { ResearchActionResult } from "@/types";
  * Company research for one saved job.
  *
  * The dearest route in the app: one Browserbase session plus 6–8 browsing
- * calls and one synthesis call through the gateway. The run keeps its own
+ * calls and one synthesis call to the model. The run keeps its own
  * clock (`agent/research.ts`): browsing stops at 75 s and synthesis must end by
  * 115 s, so the response always lands inside this `maxDuration`. The route
  * waits for every browser-side model call — Stagehand runs them in this
@@ -158,13 +158,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     // A missing key is a configuration fault, not the user's: refused before
-    // anything is charged, and without throwing on unrelated routes (the key is
-    // read only here, never at module load).
+    // anything is charged, and without throwing on unrelated routes (the keys
+    // are read only here, never at module load). Both are needed: Browserbase
+    // for the browser, OpenRouter for every model call in the run. The logs
+    // name the variable only, never a value.
     let browserbaseApiKey: string;
     try {
       browserbaseApiKey = browserbaseEnv().BROWSERBASE_API_KEY;
     } catch (error) {
       console.error("[api/agent/research] Browserbase is not configured", error);
+      return fail(UNAVAILABLE_ERROR);
+    }
+    try {
+      openRouterEnv();
+    } catch (error) {
+      console.error("[api/agent/research] OpenRouter is not configured", error);
       return fail(UNAVAILABLE_ERROR);
     }
 

@@ -20,7 +20,7 @@ import type { FindActionResult } from "@/types";
  * Adzuna job discovery.
  *
  * The first route in this app where a button press spends money: one batched
- * gateway call (two when the first reply leaves jobs unscored — see
+ * model call (two when the first reply leaves jobs unscored — see
  * `scoreJobs`; none when every listing is already saved with a score) plus one
  * request against a shared Adzuna quota. Only listings the user does not
  * already have are saved — `jobs.external_id` is the key — and only those, plus

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { skillKey } from "@/agent/matcher";
-import { createAiClient } from "@/lib/insforge-ai";
+import { createAiClient } from "@/lib/ai-client";
 import {
   isRateLimited,
   newBridgeStats,
@@ -455,7 +455,7 @@ const CLOSE_MAX_MS = 5_000;
 
 const MAX_OWNERSHIP_CHECKS = 2;
 
-const SYNTHESIS_MODEL = "google/gemini-2.5-flash";
+const SYNTHESIS_MODEL = "google/gemini-3.5-flash-lite";
 const SYNTHESIS_TEMPERATURE = 0.4;
 /** Measured replies were 516–899 tokens; 800 would have cut off 5 of 6. */
 const SYNTHESIS_MAX_TOKENS = 2048;
@@ -619,7 +619,7 @@ type Outcome = {
   postedByRecruiter: boolean;
   bridge: BridgeStats;
   synthesisAttempts: number;
-  /** Summed over attempts; the gateway reports these, so cost is traceable per run. */
+  /** Summed over attempts; the provider reports these, so cost is traceable per run. */
   synthesisTokens: { input: number; output: number };
   techStackFiltered: number;
   /** Per step, for calibrating the deadline constants against real sessions. */

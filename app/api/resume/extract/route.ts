@@ -6,7 +6,9 @@ import {
   recordAiCall,
   retryAfterPhrase,
 } from "@/lib/ai-rate-limit";
-import { createAiClient } from "@/lib/insforge-ai";
+import { createAiClient } from "@/lib/ai-client";
+import { openRouterEnv } from "@/lib/env";
+import { profileLinksFromPdf, sameLinkedInProfile } from "@/lib/pdf-links";
 import { createInsforgeServer } from "@/lib/insforge-server";
 import {
   isEducationDegree,
@@ -22,23 +24,24 @@ import type {
 } from "@/types";
 
 /**
- * Model used for resume extraction, brokered by the InsForge AI gateway.
+ * Model used for resume extraction, brokered by OpenRouter (`lib/ai-client.ts`).
  * Swap this one constant to change provider — the request shape is unchanged
- * across the gateway's file-capable models.
+ * across OpenRouter's file-capable models.
  *
- * Measured against a real CV on 8 ground-truth checks (name, city, LinkedIn,
- * employer, degree, institution, skill count, phone):
+ * Measured 2026-12-07 against the CV in `assets/` on 8 ground-truth checks
+ * (surname, city, LinkedIn, employer, degree, institution, 40+ skills, phone):
+ * 8/8 twice, ~2.5 s, ~$0.003 with the probe, at $0.30 / $2.50 per M tokens.
+ * LinkedIn comes from the PDF's link annotations, not the model (see the end
+ * of the handler), and the 40+ skills need the "every skill" prompt line:
+ * without it this model returned 16-27 of the ~60 the CV lists.
  *
- *   google/gemini-2.5-flash       8/8   $0.00164   <- chosen
- *   openai/gpt-4.1-mini           7/8   $0.00145   (drops linkedin_url)
- *   openai/gpt-4o-mini            5/8   $0.00046   (drops linkedin, degree, institution)
- *   google/gemini-2.5-flash-lite  fails $0.00030   (misspelled surname, wrong city)
- *   openai/gpt-5-nano             unusable — never calls the tool
- *
- * The cheaper tiers get identity fields wrong, which is the one thing this
- * feature cannot afford: a misspelled name is easy to save without noticing.
+ * It replaced google/gemini-2.5-flash, which OpenRouter retired (404) before
+ * it was ever called through it. That model was the 2026-08 pick because the
+ * cheaper tiers got identity fields wrong — a misspelled name is easy to save
+ * without noticing — so re-measure the surname before any swap. The full
+ * history is in `context/library-docs.md`.
  */
-const EXTRACTION_MODEL = "google/gemini-2.5-flash";
+const EXTRACTION_MODEL = "google/gemini-3.5-flash-lite";
 
 /**
  * The probe only has to answer "is there any text here", so it runs on the
@@ -63,25 +66,23 @@ const MIN_PROBE_TEXT_CHARS = 20;
 /** The profile form accepts at most three work-experience roles. */
 const MAX_ROLES = 3;
 
-/** Signed URL lifetime. The gateway fetches it immediately; minutes is plenty. */
-const SIGNED_URL_TTL_SECONDS = 300;
-
 /**
  * Extraction measurably takes 20–40s. Without this the route inherits the
  * platform's serverless default (10s on Vercel Hobby, 15s on Pro) and is killed
  * in production even though local dev — which has no limit — passes every test.
- * Must stay >= AI_TIMEOUT_MS (lib/insforge-ai.ts) and within the hosting
+ * Must stay >= AI_TIMEOUT_MS (lib/ai-client.ts) and within the hosting
  * plan's ceiling.
  */
 export const maxDuration = 120;
 
 /**
  * Caps extraction output, the dominant cost driver at $2.50 per M output
- * tokens. A real CV produced 521; this leaves ~3x headroom while bounding the
- * worst case. Truncation would break the tool-call JSON, which fails closed to
- * the unreadable-resume error rather than yielding partial data.
+ * tokens. Listing every skill, a real CV produced 693-937; this leaves ~2x
+ * headroom while bounding the worst case at about half a cent. Truncation
+ * would break the tool-call JSON, which fails closed to the unreadable-resume
+ * error rather than yielding partial data.
  */
-const EXTRACTION_MAX_TOKENS = 1536;
+const EXTRACTION_MAX_TOKENS = 2048;
 
 const AUTH_ERROR = "You must be signed in to extract from your resume.";
 const NO_RESUME_ERROR = "Upload a resume before extracting.";
@@ -113,6 +114,7 @@ const PROMPT = [
   "- Omit any field the resume does not state. Do not invent values.",
   "- experience_level is an exception: infer it from the job titles and total years of experience even when the resume never names a level.",
   "- skills, industries, job_titles_seeking and preferred_locations are lists of short plain strings.",
+  "- skills lists every skill, tool, language, framework, platform and methodology the resume names, one per entry, including those in grouped skill sections. Do not summarise or pick a subset.",
   "- Include the full URL scheme on linkedin_url and portfolio_url.",
 ].join("\n");
 
@@ -378,14 +380,31 @@ export async function POST(): Promise<NextResponse> {
       return fail(SERVICE_ERROR);
     }
 
-    const { data: signed, error: signError } = await insforge.storage
-      .from("resumes")
-      .createSignedUrl(resumeKey, SIGNED_URL_TTL_SECONDS);
-
-    if (signError || !signed?.signedUrl) {
-      console.error("[api/resume/extract] sign", signError);
+    // A missing model key is a configuration fault, not the user's: refused
+    // before the download and before anything is charged. The log names the
+    // variable only, never a value.
+    try {
+      openRouterEnv();
+    } catch (error) {
+      console.error("[api/resume/extract] OpenRouter is not configured", error);
       return fail(SERVICE_ERROR);
     }
+
+    // Sent inline: OpenRouter's Chat Completions accepts a PDF only as a
+    // base64 data URL (a plain URL is documented for its Responses API only).
+    // Built once and reused by both calls below. Uploads are capped at 5 MB,
+    // so the body stays under ~6.7 MB.
+    const { data: pdf, error: downloadError } = await insforge.storage
+      .from("resumes")
+      .download(resumeKey);
+
+    if (downloadError || !pdf) {
+      console.error("[api/resume/extract] download", downloadError);
+      return fail(SERVICE_ERROR);
+    }
+
+    const pdfBytes = Buffer.from(await pdf.arrayBuffer());
+    const pdfDataUrl = `data:application/pdf;base64,${pdfBytes.toString("base64")}`;
 
     // Checked here rather than at the top of the handler: the calls above are
     // free, so a user whose resume is missing should get that error rather than
@@ -418,7 +437,7 @@ export async function POST(): Promise<NextResponse> {
             { type: "text", text: READABILITY_PROMPT },
             {
               type: "file",
-              file: { filename: "resume.pdf", file_data: signed.signedUrl },
+              file: { filename: "resume.pdf", file_data: pdfDataUrl },
             },
           ],
         },
@@ -456,7 +475,7 @@ export async function POST(): Promise<NextResponse> {
             { type: "text", text: PROMPT },
             {
               type: "file",
-              file: { filename: "resume.pdf", file_data: signed.signedUrl },
+              file: { filename: "resume.pdf", file_data: pdfDataUrl },
             },
           ],
         },
@@ -505,6 +524,32 @@ export async function POST(): Promise<NextResponse> {
     const profile = toProfile(validated.data);
     if (Object.keys(profile).length === 0) {
       return fail(UNREADABLE_ERROR);
+    }
+
+    // The model sees a "LinkedIn" label, not the URL behind it, so profile links
+    // also come from the PDF's own link annotations (`lib/pdf-links.ts`). A link
+    // only fills a field the model left empty, or swaps in the exact form of
+    // the same profile: a CV can hyperlink someone else (a referee, a template
+    // author) while printing the candidate's own URL as text, and replacing the
+    // model's reading then would save another person's profile. GitHub only
+    // fills an empty portfolio, which may rightly be a personal site instead.
+    //
+    // Everything above is already paid for, so a malformed PDF here costs the
+    // links, never the extraction.
+    try {
+      const links = profileLinksFromPdf(pdfBytes);
+      if (
+        links.linkedin_url &&
+        (!profile.linkedin_url ||
+          sameLinkedInProfile(profile.linkedin_url, links.linkedin_url))
+      ) {
+        profile.linkedin_url = links.linkedin_url;
+      }
+      if (links.github_url && !profile.portfolio_url) {
+        profile.portfolio_url = links.github_url;
+      }
+    } catch (error) {
+      console.error("[api/resume/extract] reading PDF links failed", error);
     }
 
     return NextResponse.json<ExtractActionResult>({ success: true, profile });

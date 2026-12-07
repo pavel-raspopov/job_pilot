@@ -5,18 +5,23 @@ import {
   type Page,
   type StagehandBrowser,
 } from "@browserbasehq/stagehand";
-import type { createAiClient } from "@/lib/insforge-ai";
+import type { createAiClient } from "@/lib/ai-client";
 
 /**
- * Browserbase + Stagehand, with every model call routed through the InsForge
- * AI gateway. Knows nothing about company research; `agent/research.ts` does.
+ * Browserbase + Stagehand, with every model call routed through our own AI
+ * client (`lib/ai-client.ts`, OpenRouter). Knows nothing about company
+ * research; `agent/research.ts` does.
  *
  * Stagehand 4.2.0 (pinned exactly — v4 shipped three minors in six weeks) has
- * no `baseURL` for its built-in providers, so it cannot be pointed at the
- * gateway. It does accept `model: { generate }`: a callback the SDK runs in
+ * no `baseURL` for its built-in providers, so it cannot be pointed at our
+ * client. It does accept `model: { generate }`: a callback the SDK runs in
  * THIS process for every browser-side model call. The bridge below answers
- * those calls with `insforge.ai.chat.completions.create`, so research spends
- * the same InsForge credit as every other AI route and needs no OpenAI key.
+ * those calls with `createAiClient().ai.chat.completions.create`, so research
+ * goes through the same key, routing restriction and errors as every other AI
+ * route, and needs no OpenAI key.
+ *
+ * Until 2026-12 that client was the InsForge AI gateway; "gateway" in the
+ * names below (`GatewayClient`) is from then.
  *
  * Measured 2026-10-23 against local Chrome: each `extract()` makes two calls
  * (the extraction, then Stagehand's own "Metadata" progress check), and 4 of 4
@@ -45,8 +50,9 @@ const BROWSING_MODEL = "google/gemini-2.5-flash-lite";
 const BROWSING_MAX_TOKENS = 2048;
 
 /**
- * Waits before each retry of a 429. The 429s come from upstream OpenRouter
- * (the gateway's log: `_OpenRouterProvider … rate limit exceeded`) in bursts,
+ * Waits before each retry of a 429. The 429s come from OpenRouter (measured
+ * through the former InsForge gateway, whose log read
+ * `_OpenRouterProvider … rate limit exceeded`) in bursts,
  * and live runs on 2026-10-23 showed recovery taking ~10–20 s: one 2.5 s retry
  * lost a whole homepage (Bitovi) and sub-pages. These steps span ~17.5 s, and
  * a wait that would end past the caller's deadline is never started.
@@ -97,7 +103,7 @@ function textOf(content: GenerateRequest["messages"][number]["content"], stats: 
   return texts.join("\n");
 }
 
-/** Tool names the gateway accepts: `[A-Za-z0-9_-]`, at most 64 characters. */
+/** Tool names providers accept: `[A-Za-z0-9_-]`, at most 64 characters. */
 function toolName(name: string): string {
   const cleaned = name.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
   return cleaned.length > 0 ? cleaned : "record";
@@ -108,7 +114,7 @@ function usageOf(completion: Record<string, unknown>): GenerateResponse["usage"]
   if (!isRecord(usage)) {
     return undefined;
   }
-  // The gateway reports camelCase, not OpenAI's snake_case.
+  // `lib/ai-client.ts` normalises usage to camelCase, not OpenAI's snake_case.
   const input = typeof usage.promptTokens === "number" ? usage.promptTokens : 0;
   const output = typeof usage.completionTokens === "number" ? usage.completionTokens : 0;
   const total = typeof usage.totalTokens === "number" ? usage.totalTokens : input + output;
@@ -116,10 +122,10 @@ function usageOf(completion: Record<string, unknown>): GenerateResponse["usage"]
 }
 
 /**
- * Stagehand's `generate` callback, answered by the InsForge gateway.
+ * Stagehand's `generate` callback, answered by `lib/ai-client.ts`.
  *
  * A `json_schema` request (what `extract()` sends) becomes one forced tool call
- * whose parameters are the request's schema — the gateway drops OpenAI's
+ * whose parameters are the request's schema — our client takes no
  * `response_format`, so a forced tool call is how structured output works here,
  * exactly as in `agent/matcher.ts`. A plain request becomes a plain call. A
  * request carrying `tools` (`act()` and agent use) is refused: this feature
@@ -196,7 +202,7 @@ export function createGenerateBridge(
 
     if (!isRecord(completion)) {
       stats.failures += 1;
-      throw new Error("The gateway returned no completion.");
+      throw new Error("The model returned no completion.");
     }
     const choices = Array.isArray(completion.choices) ? completion.choices : [];
     const message = isRecord(choices[0]) && isRecord(choices[0].message) ? choices[0].message : {};
@@ -228,7 +234,7 @@ export function createGenerateBridge(
 
     if (structured === undefined || !isRecord(structured)) {
       stats.failures += 1;
-      throw new Error("The gateway returned no usable tool call.");
+      throw new Error("The model returned no usable tool call.");
     }
 
     return {

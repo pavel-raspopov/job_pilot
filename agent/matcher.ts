@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { createAiClient } from "@/lib/insforge-ai";
+import { createAiClient } from "@/lib/ai-client";
 import type { Profile } from "@/types";
 
 import type { AdzunaJob } from "@/agent/adzuna";
@@ -8,7 +8,7 @@ import type { AdzunaJob } from "@/agent/adzuna";
 /**
  * Scores discovered listings against the user's profile.
  *
- * One batched gateway call covers the whole page of results: ten separate calls
+ * One batched model call covers the whole page of results: ten separate calls
  * would cost roughly ten times as much for reasoning the list does not yet show.
  * A second call is made only when the first leaves a job unscored.
  *
@@ -27,8 +27,8 @@ export type ScoredMatch = {
 };
 
 /**
- * Model used to score listings against the profile, brokered by the InsForge AI
- * gateway.
+ * Model used to score listings against the profile, brokered by OpenRouter
+ * (`lib/ai-client.ts`); measured in 2026-08 through the former InsForge gateway.
  *
  * Measured head-to-head on the SAME payload — the real profile (43 skills, 2
  * roles) against one real ten-listing Adzuna page for "frontend engineer" —
@@ -91,7 +91,7 @@ const MATCHING_MAX_TOKENS = 3072;
  * payload-driven — replaying that exact request, 2 of 17 direct calls opened
  * empty, and one of them was recovered by this retry. `minItems` now forbids
  * the empty array itself; the retry still covers what it cannot: a truncated
- * reply, a gateway error, entries with no usable index or score.
+ * reply, a provider error, entries with no usable index or score.
  *
  * The retry is billed but does NOT consume a search from the user's allowance —
  * the flakiness is the model's, not the user's. `LIMITS` in
@@ -492,7 +492,7 @@ function describeEntry(entry: unknown): Record<string, unknown> {
 
 type AiClient = Awaited<ReturnType<typeof createAiClient>>;
 
-/** What one gateway call produced, before placement. */
+/** What one model call produced, before placement. */
 type ScoringReply = {
   /** Validated entries from every `record_matches` call, in order. */
   entries: RawMatchEntry[];
@@ -577,7 +577,7 @@ async function requestScores(
       raw,
       toolCalls: toolCalls.length,
       model: completion?.model,
-      // The gateway reports usage in camelCase, not OpenAI's snake_case.
+      // `lib/ai-client.ts` reports usage in camelCase, not OpenAI's snake_case.
       completionTokens: completion?.usage?.completionTokens,
     };
   } catch (error) {
@@ -587,7 +587,7 @@ async function requestScores(
 }
 
 /**
- * Scores every job against the profile in one gateway call — two when the first
+ * Scores every job against the profile in one model call — two when the first
  * reply leaves any job unscored (see `MAX_SCORING_ATTEMPTS`).
  *
  * Returns an array INDEX-ALIGNED with `jobs`; `null` means the model returned

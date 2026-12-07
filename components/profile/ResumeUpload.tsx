@@ -68,7 +68,7 @@ export function ResumeUpload({
   /**
    * Same guard, same reason, for the two other actions this card fires.
    *
-   * Extraction is the more expensive of the two — it makes *two* gateway calls
+   * Extraction is the more expensive of the two — it makes *two* model calls
    * (the readability probe and the extraction itself) — so a double click here
    * costs more than the double generation that first exposed the problem, and
    * the second response overwrites the first in the form. Uploading twice at

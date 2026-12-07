@@ -149,7 +149,7 @@ Before writing InsForge integration code, pull current docs rather than working 
 
 | Use the SDK for | Use MCP for |
 | --- | --- |
-| Auth, database CRUD, storage, AI calls, invoking functions | Schema (`run-raw-sql`, `get-table-schema`), buckets (`create-bucket`, `list-buckets`), deploying functions, `get-backend-metadata` |
+| Auth, database CRUD, storage, invoking functions (model calls go to OpenRouter through `lib/ai-client.ts`) | Schema (`run-raw-sql`, `get-table-schema`), buckets (`create-bucket`, `list-buckets`), deploying functions, `get-backend-metadata` |
 
 App logic never reaches for MCP; infrastructure never goes through the SDK.
 
@@ -160,15 +160,16 @@ App logic never reaches for MCP; infrastructure never goes through the SDK.
 - Serverless functions expose **one endpoint** each; no nested route paths
 - `storage.upload(path, file)` takes `File | Blob`, not a Node `Buffer`
 - The `resumes` bucket is **private** — a stored url is a record, not a fetchable link; reads go through `createSignedUrl`
-- The SDK's HTTP client defaults to a **30s timeout**, too short for a model call — AI routes use `lib/insforge-ai.ts` (120s) and must also `export const maxDuration`
+- The SDK's HTTP client defaults to a **30s timeout**, too short for a model call — model calls go through `lib/ai-client.ts` (120s deadline), and AI routes must also `export const maxDuration`
 
 ### Boilerplate claims that are wrong here
 
-When this file gets overwritten, these come back. All four are wrong for JobPilot:
+When this file gets overwritten, these come back. All three are wrong for JobPilot:
 
 | Boilerplate says | Actually |
 | --- | --- |
 | "Use Tailwind CSS 3.4, do not upgrade to v4" | This project is **Tailwind v4** with tokens in `app/globals.css` `@theme` |
-| "Call OpenRouter directly with a server-side `OPENROUTER_API_KEY`" | All AI goes through the **InsForge AI gateway** (`insforge.ai.chat.completions.create`). There is no `OPENROUTER_API_KEY`, and none is needed — Feature 07 |
 | "`download-template` is the MANDATORY FIRST STEP" | Only for new projects. This one exists |
-| `createClient()` setup snippets | Already done: `lib/insforge-client.ts`, `lib/insforge-server.ts`, `lib/insforge-ai.ts` |
+| `createClient()` setup snippets | Already done: `lib/insforge-client.ts`, `lib/insforge-server.ts`. Model calls use `lib/ai-client.ts`, not the SDK |
+
+One boilerplate claim used to be wrong here and is now right: **call OpenRouter directly with a server-side `OPENROUTER_API_KEY`.** Until 2026-12 all AI went through the InsForge AI gateway; it stopped working when the project moved, and since 2026-12-07 every model call goes to OpenRouter through `lib/ai-client.ts` (the `call-openrouter-directly` change). The key lives in `.env.local` only. The SDK's `insforge.ai` is not used.

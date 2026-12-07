@@ -9,7 +9,7 @@
 | Cloud browser                  | Browserbase              | Company research — browsing company public pages |
 | AI browser control             | Stagehand                | Company page interaction and content extraction  |
 | Job Discovery                  | Adzuna API               | Job search and discovery                         |
-| AI model gateway               | InsForge AI (OpenRouter) | Matching, research synthesis, extraction         |
+| AI models                      | OpenRouter (direct)      | Matching, research, extraction, generation       |
 | Analytics                      | PostHog                  | Event tracking and dashboard charts              |
 | PDF generation                 | @react-pdf/renderer      | Resume PDF rendering                             |
 | Styling                        | Tailwind CSS + shadcn/ui | UI components and styling                        |
@@ -60,12 +60,12 @@
 │       │   │   ├── route.ts               → Generate resume PDF from saved profile
 │       │   │   ├── resume-document.tsx    → PDF layout + renderResumePdf (server-only)
 │       │   │   └── fonts/                 → Inter Regular/SemiBold TTFs (see note)
-│       │   └── extract/route.ts           → Extract profile data from uploaded resume PDF (InsForge AI gateway, native PDF input)
+│       │   └── extract/route.ts           → Extract profile data from uploaded resume PDF (OpenRouter, inline PDF + link annotations)
 ├── agent/
 │   ├── adzuna.ts                          → Adzuna API job discovery (search, country, salary, normalisation)
-│   ├── research.ts                        → Company research — Browserbase + Stagehand + AI gateway
-│   ├── matcher.ts                         → Batched job scoring against the profile (InsForge AI gateway)
-│   ├── extractor.ts                       → Job description extraction + structuring (AI gateway)
+│   ├── research.ts                        → Company research — Browserbase + Stagehand + OpenRouter
+│   ├── matcher.ts                         → Batched job scoring against the profile (OpenRouter)
+│   ├── extractor.ts                       → Job description extraction + structuring (model call)
 │   └── types.ts                           → Agent-specific types (NOT built — see note below)
 ├── actions/
 │   ├── auth.ts                            → signInWithOAuthAction, signOutAction
@@ -109,8 +109,9 @@
 ├── lib/
 │   ├── insforge-client.ts                 → InsForge browser client instance
 │   ├── insforge-server.ts                 → InsForge server client (30s timeout; session/DB reads)
-│   ├── insforge-ai.ts                     → InsForge AI gateway client (120s timeout; AI routes only)
-│   ├── stagehand.ts                       → Browserbase session via Stagehand 4.2.0 + the gateway `generate` bridge
+│   ├── ai-client.ts                       → OpenRouter adapter, createAiClient() (120s deadline; AI routes only)
+│   ├── pdf-links.ts                       → Profile URLs from a PDF's link annotations (resume extraction)
+│   ├── stagehand.ts                       → Browserbase session via Stagehand 4.2.0 + the model `generate` bridge
 │   ├── posthog-server.ts                  → PostHog server client (server-side events)
 │   ├── env.ts                             → Boot-validated env (+ lazy serverEnv() for server-only vars)
 │   ├── ai-rate-limit.ts                   → Per-user limits for billed AI routes
@@ -221,7 +222,7 @@ Calls agent/adzuna.ts
         ↓
 Adzuna API returns job listings
         ↓
-InsForge AI gateway scores each job against user profile
+The model scores each job against user profile
         ↓
 Agent writes results to InsForge DB
         ↓
@@ -243,7 +244,7 @@ Finds the company site (search, then guessed domain; ownership-checked)
         ↓
 Reads the homepage (staffing-firm check) + up to 3 sub pages, until 75 s
         ↓
-InsForge AI gateway synthesizes dossier; code enforces grounding
+The model synthesizes dossier; code enforces grounding
         ↓
 Dossier saved to jobs.company_research
         ↓
@@ -258,7 +259,7 @@ uploadResume server action         POST /api/resume/generate
         ↓                                   ↓
 PDF -> resumes/{uid}/resume.pdf    Reads saved profile; refuses if incomplete
         ↓                                   ↓
-resume_pdf_url/key saved           InsForge AI gateway rewrites prose only
+resume_pdf_url/key saved           The model rewrites prose only
                                             ↓
                                    @react-pdf/renderer -> Buffer -> File
                                             ↓
@@ -375,7 +376,7 @@ can never overwrite. See `library-docs.md` → Adzuna API → Deduplication.
 
 ### `ai_usage`
 
-One row per **billed** InsForge AI gateway call. Backs the per-user rate limit in
+One row per **billed** model action (OpenRouter). Backs the per-user rate limit in
 `lib/ai-rate-limit.ts`; SQL in `db/migrations/004_add_ai_usage.sql`.
 
 | Column     | Type        | Notes                                            |
@@ -504,7 +505,7 @@ const data = await response.json();
 
 ## Company Research Pattern
 
-`agent/research.ts` → `researchCompany()`, called only by `app/api/agent/research/route.ts`. Stagehand's model calls go through the InsForge gateway via the `model: { generate }` bridge in `lib/stagehand.ts`, so there is no `OPENAI_API_KEY`. The site is found by Browserbase Search, then a guessed domain, each behind an in-browser ownership check; the Adzuna redirect is not used. Links are chosen in code, never by the model. Browsing stops at 75 s and synthesis (`google/gemini-2.5-flash`) ends by 115 s within `maxDuration = 120`. Grounding rules the prompt was measured to break are enforced in code. The full pattern, dossier shape and measurements: `context/library-docs.md` → Browserbase + Stagehand → Company Research Pattern.
+`agent/research.ts` → `researchCompany()`, called only by `app/api/agent/research/route.ts`. Stagehand's model calls go to OpenRouter through `createAiClient()` via the `model: { generate }` bridge in `lib/stagehand.ts`, so there is no `OPENAI_API_KEY`. The site is found by Browserbase Search, then a guessed domain, each behind an in-browser ownership check; the Adzuna redirect is not used. Links are chosen in code, never by the model. Browsing stops at 75 s and synthesis (`google/gemini-3.5-flash-lite`) ends by 115 s within `maxDuration = 120`. Grounding rules the prompt was measured to break are enforced in code. The full pattern, dossier shape and measurements: `context/library-docs.md` → Browserbase + Stagehand → Company Research Pattern.
 
 ---
 
@@ -518,7 +519,7 @@ Rules the AI agent must never violate:
 - All InsForge server-side writes use `createInsforgeServer()` — never the browser client.
 - No hardcoded hex values or raw Tailwind color classes in components — use CSS variables from ui-tokens.md.
 - Every Stagehand step is wrapped in try/catch. A failed step is counted in the run's outcome log (`[agent/research]`) and the run moves on — never thrown to crash it. `agent_logs` has no writer (see the note under the file tree).
-- Company research always returns a dossier when browsing fails — the AI gateway then writes it from the job posting and the profile, and the dossier has no sources. Only a failed synthesis ends without one, and then the earlier dossier is kept.
+- Company research always returns a dossier when browsing fails — the model then writes it from the job posting and the profile, and the dossier has no sources. Only a failed synthesis ends without one, and then the earlier dossier is kept.
 - Browserbase sessions are always closed in `finally` (`openBrowser().close()`), and also expire on their own through `api_timeout` — never leave sessions open.
 - Always scope InsForge queries to the current user_id — never query without a user filter.
 - Adzuna API always includes category=it-jobs — never search without this filter.

@@ -50,6 +50,45 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ## Decisions Made During Build
 
+- **Model calls go straight to OpenRouter (2026-12-07).** InsForge paused the original
+  project and refused to restore it ("winding down"). The data moved to `job-pilot-2`
+  from the `backups/` dump, but the new project's AI gateway rejected every call
+  (`AI_INVALID_API_KEY` on InsForge's own managed credential), so every AI feature was
+  down. OpenSpec change `call-openrouter-directly`; its `design.md` holds every measurement.
+
+  - **Adapter:** `lib/insforge-ai.ts` became `lib/ai-client.ts`, a `fetch` adapter that
+    keeps `createAiClient().ai.chat.completions.create` and camelCase params. It always
+    sends `provider: { data_collection: "deny" }`, and throws `AiProviderError(statusCode,
+    code)` whose message never carries the key or provider text. The server-only
+    `OPENROUTER_API_KEY` lives in `.env.local` and is read by `openRouterEnv()`. Each route
+    checks it before `checkAiRateLimit`, so a missing key charges nothing: extraction and
+    research refuse, generation renders stored text, and search saves jobs unscored.
+  - **Models:** `gemini-2.5-flash` is retired on OpenRouter (404).
+    - Extraction and research synthesis use `gemini-3.5-flash-lite`, at the same price per
+      token.
+    - Generation uses `gemini-3.7-flash`, about $0.005 per resume, with its output cap raised
+      1024 → 3072. It was the only tier tried that keeps the current role in the present
+      tense; non-reasoning models wrote one tense for every role whatever the prompt said.
+    - Probe, matcher and browsing stay on `gemini-2.5-flash-lite`.
+  - **Extraction 8/8 needed two fixes beyond the swap:** a prompt line asking for every
+    skill (16–27 of ~60 without it), and `lib/pdf-links.ts`, which reads LinkedIn and
+    GitHub from the PDF's link annotations, since the CV prints only the label. The PDF is
+    sent inline as a base64 data URL: OpenRouter's Chat Completions takes no plain URL.
+  - **Review:** `/feature-review` found that the first link parser was quadratic. 200 KB of
+    crafted `/URI(` entries blocked the event loop for 11 s, and a 583-byte stream that
+    inflated to them blocked it for 27 s. An odd-length UTF-16 string threw after a paid
+    extraction. Failed inflations were uncounted. Replacing the model's LinkedIn could save
+    a referee's profile. All four were fixed with capped loops, the try, and fill-or-same-
+    profile only; the worst 5 MB input now takes 49 ms. Nine Minors are deferred, listed in
+    `memory.md`.
+  - **Verified live:**
+    - Search: 8 of 8 scored.
+    - Research: dossier on the first synthesis attempt.
+    - Generation: correct tenses.
+    - Extraction: both links filled.
+    - Each action added exactly one `ai_usage` row.
+    - Missing-key run: +0 for extraction, research and generation.
+    - Lint, tsc, build and strict validate all pass.
 - **Feature 13 Company Research Agent (2026-10-23).** Research Company on
   `/find-jobs/[id]` calls `POST /api/agent/research`. That opens one Browserbase session
   through Stagehand 4.2.0 (pinned exactly), finds and reads the company's own site, and

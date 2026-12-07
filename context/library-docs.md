@@ -308,8 +308,7 @@ which keeps only profile skills in `matchedSkills` and drops profile skills from
 case, spacing and punctuation, with `+` and `#` kept. The prompt already asks the
 model to draw matched skills from the candidate's own list, and it still put job
 titles, industries and skills the candidate lacks there on 10 of 45 jobs. Prompt
-wording does not stop invention (see the forced-tool-call rule under InsForge AI
-Gateway). Never write the model's lists to `jobs` without going through `scoreJobs`.
+wording does not stop invention (see the forced-tool-call rule under OpenRouter). Never write the model's lists to `jobs` without going through `scoreJobs`.
 
 ### Deduplication — one row per listing per user
 
@@ -384,11 +383,11 @@ await browser.close();
 
 ### Model calls: the `generate` bridge
 
-v4's `model` option takes either a provider name plus an API key, with no `baseURL`, so it cannot be pointed at the gateway, or `{ generate }`: a callback the SDK runs **in our process** for every browser-side model call. `createGenerateBridge()` in `lib/stagehand.ts` answers it with `insforge.ai.chat.completions.create`. No `OPENAI_API_KEY`, no OpenRouter key.
+v4's `model` option takes either a provider name plus an API key, with no `baseURL`, or `{ generate }`: a callback the SDK runs **in our process** for every browser-side model call. `createGenerateBridge()` in `lib/stagehand.ts` answers it with `createAiClient()` from `lib/ai-client.ts`, so browsing uses the same OpenRouter key, `data_collection: "deny"` and error handling as every other call. Until 2026-12 it called the InsForge AI gateway; the bridge itself did not change.
 
-- A `json_schema` request (what `extract()` sends) becomes one forced tool call whose `parameters` are the request's schema. The gateway drops `response_format`, as in `agent/matcher.ts`. The gateway accepted the schema's `$schema` key.
+- A `json_schema` request (what `extract()` sends) becomes one forced tool call whose `parameters` are the request's schema. No `response_format` is sent, as in `agent/matcher.ts`. The schema's `$schema` key is accepted.
 - A plain request becomes a plain call; a request carrying `tools` (`act()`, agents) is refused.
-- One retry after 2.5 s on a 429. The gateway's 429s come in bursts (3 of 6 back-to-back runs hit one; one retry recovered every one seen).
+- One retry after 2.5 s on a 429. `AiProviderError.statusCode` carries the status, so `isRateLimited()` still recognises it. The 429s come in bursts (3 of 6 back-to-back runs hit one through the gateway; one retry recovered every one seen). The first live run through OpenRouter (2026-12-07) made 6 bridge calls with no 429 and no failure.
 - **Each `extract()` makes two calls:** the extraction, then Stagehand's own "Metadata" progress check.
 - Browsing model: `google/gemini-2.5-flash-lite`, `maxTokens: 2048`.
 
@@ -435,7 +434,89 @@ v4's `model` option takes either a provider name plus an API key, with no `baseU
 
 ---
 
-## InsForge AI Gateway
+## OpenRouter (model access)
+
+Every model call goes **straight to OpenRouter** (`POST https://openrouter.ai/api/v1/chat/completions`) from server code, through one adapter: `createAiClient()` in `lib/ai-client.ts`. The key is the server-only `OPENROUTER_API_KEY` in `.env.local`, read by `openRouterEnv()` in `lib/env.ts` (lazily validated, like `browserbaseEnv()`, so the browser bundle never evaluates it). There is no `openai` package and no SDK: the adapter is `fetch`. This replaced the InsForge AI gateway on 2026-12-07, when InsForge paused the old project and the new project's gateway rejected every call (`AI_INVALID_API_KEY` on InsForge's own managed credential). The developer pays OpenRouter directly; the key has a credit limit.
+
+### The adapter keeps the old call surface
+
+`createAiClient(timeoutMs = AI_TIMEOUT_MS)` returns `{ ai: { chat: { completions: { create } } } }`, the shape the InsForge SDK had, so callers did not change beyond the import. `create()` takes camelCase params and translates them:
+
+| Caller passes | OpenRouter receives |
+| --- | --- |
+| `model`, `messages`, `temperature`, `tools` | the same |
+| `maxTokens` | `max_tokens` |
+| `toolChoice: "auto"` | `tool_choice: "auto"` |
+| `toolChoice: "required"` with one tool | `tool_choice: { type: "function", function: { name } }` (documented; a bare `"required"` also worked live, but nothing depends on it) |
+| `fileParser: { enabled: true }` | `plugins: [{ id: "file-parser", pdf: { engine: "native" } }]` |
+| *(always)* | `provider: { data_collection: "deny" }`, header `X-Title: JobPilot` |
+
+`data_collection: "deny"` keeps CVs and profiles away from providers that store or train on prompts (developer decision). If no eligible provider serves a model, the call fails with a 503-style error; loosening it is the developer's call, never a silent fallback. Account-level privacy settings at openrouter.ai → Settings → Privacy combine with it.
+
+The result is the OpenAI shape: read `choices[0].message.content` and `choices[0].message.tool_calls`, whose `function.arguments` is a **JSON string**. `usage` is camelCased to `{ promptTokens, completionTokens, totalTokens }`.
+
+### Errors
+
+Every failure throws `AiProviderError` with `statusCode` and, when OpenRouter gives one, `code`. Its message is only `openrouter <status> <code>`: never the key, the prompt or the provider's text, so it is safe to log.
+
+| What happened | `statusCode` |
+| --- | --- |
+| HTTP error | that status (401 bad key, 402 out of credit, 429 rate limited, …) |
+| a 200 whose body has `error`, `choices[0].error` or `finish_reason: "error"` | the error's code, else 502 |
+| a 200 with no choices, or a body that is not JSON | 502 |
+| network failure | 503 |
+| deadline (`AbortSignal.timeout(timeoutMs)`, covers headers and body) | 408 |
+
+Callers catch it in their existing `try` and turn it into their own service error. A missing key throws from `createAiClient()` before any request; the routes check `openRouterEnv()` *before* `checkAiRateLimit` so a misconfigured server never charges an allowance (extraction and research refuse, generation renders from stored text, search saves jobs unscored).
+
+### Timeouts
+
+`AI_TIMEOUT_MS = 120_000`. Every route that calls a model must also `export const maxDuration` at least that long (`context/code-standards.md`).
+
+### PDF input
+
+OpenRouter's Chat Completions API takes a PDF only as a **base64 data URL** (a plain URL is documented for its Responses API only). The extract route downloads the resume with `storage.from("resumes").download(key)`, builds `data:application/pdf;base64,…` once, and sends it to both calls:
+
+```ts
+messages: [{ role: "user", content: [
+  { type: "text", text: prompt },
+  { type: "file", file: { filename: "resume.pdf", file_data: pdfDataUrl } },
+] }],
+fileParser: { enabled: true },
+```
+
+Uploads are capped at 5 MB, so the request stays under about 6.7 MB. Engines: `native` (the model reads the PDF itself, billed as input tokens), `cloudflare-ai` (free text extraction) and `mistral-ocr` (paid OCR). All three scored the same on the real CV, so it stays `native`.
+
+**A model never sees a link's URL.** CVs often print "LinkedIn" or "GitHub" and keep the URL in a PDF link annotation; every engine and model left `linkedin_url` empty. `lib/pdf-links.ts` reads `/URI` entries from the bytes (raw objects and Flate object streams) when exactly one profile URL of each kind is linked. The route uses LinkedIn to fill an empty field, or to replace the model's value only when both name the same profile (a CV may hyperlink a referee), and GitHub only to fill an empty portfolio. The input is an uploaded file parsed synchronously, so every loop is capped (8 MB inflated, 1,000 streams, 500 entries, 2,048 characters per string); the first, regex-based version took 11 s on 200 KB of crafted input.
+
+### Structured output — forced tool calls, and when NOT to force them
+
+There is no JSON mode in use: use `tools` plus `toolChoice`, parse `arguments` inside a `try`/`catch`, then validate with zod. `enum` constraints in the tool's JSON schema are honored.
+
+**Never force a tool call on input the model may not be able to read**, and gate extraction on a tool-free probe. Both rules were measured through the gateway and re-measured through OpenRouter: the probe on `gemini-2.5-flash-lite` answered `EMPTY_DOCUMENT` 3 of 3 on a blank PDF and quoted the CV 3 of 3. The full reasoning is under the superseded gateway section below.
+
+### Models (measured 2026-12-07)
+
+`google/gemini-2.5-flash`, the model for extraction, generation and research synthesis, is **retired on OpenRouter** (404). Prices are per million tokens in / out.
+
+| Use | Model | Price | Measured |
+| --- | --- | --- | --- |
+| Extraction | `google/gemini-3.5-flash-lite` | $0.30 / $2.50 | 8/8 twice on the ground-truth checks, ~2.4 s, ~$0.003 with the probe. Needs the "every skill" prompt line (16–27 of ~60 skills without it) and `lib/pdf-links.ts` for LinkedIn |
+| Extraction probe, matcher, browsing | `google/gemini-2.5-flash-lite` | $0.10 / $0.40 | unchanged; probe 3/3 + 3/3, matcher scored 8 of 8 in one call |
+| Generation | `google/gemini-3.7-flash` | $0.75 / $3.75 | the only tier that keeps the current role in the present tense: 5/5, ~7 s, ~$0.005. Non-reasoning models (3.5- and 3.1-flash-lite, 2.5-flash-lite, gpt-4.1-mini) write one tense for every role, and no prompt wording fixed that. It reasons first, so its cap is 3072 tokens |
+| Research synthesis | `google/gemini-3.5-flash-lite` | $0.30 / $2.50 | grounded dossier on the first attempt, ~2 s |
+
+Reasoning models spend output tokens before answering, and those count against `max_tokens`: `gemini-3.8-flash` at the old 1024 cap returned `finish_reason: "length"` with no tool call. Size the cap from a measured run.
+
+### Spend
+
+`GET https://openrouter.ai/api/v1/key` with the key returns `usage`, `limit` and `limit_remaining`. It lags a few seconds behind calls, so read it before and after a batch rather than per call.
+
+---
+
+## InsForge AI Gateway (SUPERSEDED 2026-12-07 — use the OpenRouter section above)
+
+Kept for its measurements and history. Nothing in the code calls the gateway any more, and the model table below is the 2026-08 benchmark through it.
 
 **This project does not call OpenAI, Anthropic, or Google directly.** All model access goes through the InsForge AI gateway, already available on the installed `@insforge/sdk` as `client.ai`. There is no `OPENAI_API_KEY` and no `openai` package. Usage is billed to InsForge credits — the free plan includes $1/month, refreshed monthly, which is roughly 1,250 resume extractions.
 
@@ -516,7 +597,7 @@ InsForge's own architecture docs describe the backend AI proxy routes as "deprec
 
 ---
 
-## OpenAI GPT-4o (SUPERSEDED — use the InsForge AI Gateway section above)
+## OpenAI GPT-4o (SUPERSEDED — use the OpenRouter section above)
 
 **Check first:** Check AGENTS.md for an installed OpenAI skill. The skill will have the latest API patterns and model capabilities.
 
@@ -772,7 +853,7 @@ Colors must be literal values (`'#101828'`) — a PDF has no CSS variables. Copy
 
 ---
 
-## pdf-parse (SUPERSEDED — send the PDF to the gateway instead; see InsForge AI Gateway above)
+## pdf-parse (SUPERSEDED — send the PDF to the model instead; see OpenRouter above)
 
 **Check first:** Check AGENTS.md for an installed pdf-parse skill.
 

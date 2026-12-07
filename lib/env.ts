@@ -128,3 +128,41 @@ export function browserbaseEnv(): z.infer<typeof browserbaseEnvSchema> {
   browserbaseEnvCache = parsed.data;
   return browserbaseEnvCache;
 }
+
+/**
+ * The OpenRouter credential, for every model call (`lib/ai-client.ts`).
+ *
+ * Its own schema, for the same two reasons as `browserbaseEnv()`: a server-only
+ * key must never join `envSchema`, which the browser bundle evaluates, and a
+ * missing key must not take down anything that makes no model call. Only the
+ * AI client and the AI routes' preflights read it; a route turns a throw from
+ * here into its service-unavailable message before anything is charged.
+ *
+ * The error names the variable, never its value — zod's issue text carries the
+ * path and the rule only.
+ */
+const openRouterEnvSchema = z.object({
+  OPENROUTER_API_KEY: z.string().min(1, 'OPENROUTER_API_KEY must not be empty'),
+});
+
+let openRouterEnvCache: z.infer<typeof openRouterEnvSchema> | null = null;
+
+export function openRouterEnv(): z.infer<typeof openRouterEnvSchema> {
+  if (openRouterEnvCache !== null) {
+    return openRouterEnvCache;
+  }
+
+  const parsed = openRouterEnvSchema.safeParse({
+    OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
+  });
+
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .map((issue) => `  - ${issue.path.join('.')}: ${issue.message}`)
+      .join('\n');
+    throw new Error(`Invalid or missing environment variables:\n${issues}`);
+  }
+
+  openRouterEnvCache = parsed.data;
+  return openRouterEnvCache;
+}

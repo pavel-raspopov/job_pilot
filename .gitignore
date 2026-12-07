@@ -74,3 +74,6 @@ next-env.d.ts
 
 # Local test fixtures (real CVs used for resume extraction) — personal data, keep out of git
 assets/
+
+# Database backups (full dump: auth users, password hashes, personal data) - never commit
+backups/

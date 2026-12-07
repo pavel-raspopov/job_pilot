@@ -133,12 +133,12 @@ read in one place.
 - Always return `{ success: boolean, data?: T, error?: string }`
 - Never return raw data without the success wrapper
 
-### Routes that call the AI gateway
+### Routes that call a model
 
 Three things are **mandatory**, and each of them has already cost this project a
 real bug or a real risk:
 
-1. **`export const maxDuration`**, at least `AI_TIMEOUT_MS` (`lib/insforge-ai.ts`).
+1. **`export const maxDuration`**, at least `AI_TIMEOUT_MS` (`lib/ai-client.ts`).
    Without it the route inherits the platform default (10s on Vercel Hobby) and
    dies in production while passing every local test, because dev has no limit.
 2. **A rate-limit check.** Add a key to `AI_ROUTE` and a limit to `LIMITS` in
@@ -341,12 +341,12 @@ Approved dependencies for this project:
 - `@insforge/sdk` — InsForge client (SSR helpers under `@insforge/sdk/ssr`)
 - `@browserbasehq/sdk` — Browserbase sessions
 - `@browserbasehq/stagehand` — AI browser control
-- AI models — via `insforge.ai.chat.completions.create` (InsForge AI gateway). No `openai` package and no `OPENAI_API_KEY`.
-- Rate limiting for AI routes — `lib/ai-rate-limit.ts`. **Mandatory on every route that calls the gateway** (see the rule below).
+- AI models — via `createAiClient()` from `lib/ai-client.ts`, which calls OpenRouter with the server-only `OPENROUTER_API_KEY` and `data_collection: "deny"`. Never `fetch` OpenRouter elsewhere, never `insforge.ai`, no `openai` package and no `OPENAI_API_KEY`. Check `openRouterEnv()` before `checkAiRateLimit`, so a missing key charges nothing.
+- Rate limiting for AI routes — `lib/ai-rate-limit.ts`. **Mandatory on every route that calls a model** (see the rule below).
 - `posthog-js` — PostHog browser client
 - `posthog-node` — PostHog server client
 - `@react-pdf/renderer` — Resume PDF generation
-- PDF reading — send the PDF to the gateway as a `file` part with `fileParser`. No `pdf-parse`.
+- PDF reading — send the PDF to the model as a `file` part holding a base64 data URL, with `fileParser`. Read link URLs with `lib/pdf-links.ts`; the model cannot see them. No `pdf-parse`.
 - `zod` — Schema validation
 - `lucide-react` — Icons
 - `tailwindcss` — Styling
