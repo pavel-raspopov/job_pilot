@@ -68,7 +68,7 @@
 │   ├── extractor.ts                       → Job description extraction + structuring (model call)
 │   └── types.ts                           → Agent-specific types (NOT built — see note below)
 ├── actions/
-│   ├── auth.ts                            → signInWithOAuthAction, signOutAction
+│   ├── auth.ts                            → signInWithOAuthAction (stores PKCE verifier cookie), signOutAction
 │   ├── profile.ts                         → Profile save + update
 │   └── jobs.ts                            → Job status updates
 ├── db/
@@ -108,7 +108,8 @@
 │       └── JobActions.tsx
 ├── lib/
 │   ├── insforge-client.ts                 → InsForge browser client instance
-│   ├── insforge-server.ts                 → InsForge server client (30s timeout; session/DB reads)
+│   ├── insforge-server.ts                 → InsForge server client (30s timeout; session/DB reads) + cached getSessionUser()
+│   ├── auth-flow.ts                       → OAuth PKCE/return-path cookies, safeReturnPath, fixed login error codes
 │   ├── ai-client.ts                       → OpenRouter adapter, createAiClient() (120s deadline; AI routes only)
 │   ├── pdf-links.ts                       → Profile URLs from a PDF's link annotations (resume extraction)
 │   ├── stagehand.ts                       → Browserbase session via Stagehand 4.2.0 + the model `generate` bridge

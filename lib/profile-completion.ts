@@ -187,14 +187,15 @@ export function isEducationDegree(value: string): value is EducationDegree {
 export function stripBlankRoles(
   roles: WorkExperienceRole[],
 ): WorkExperienceRole[] {
+  // `currently_working` is not content: a ticked box on an otherwise empty
+  // role is still an empty role, and keeping it persisted a blank card.
   return roles.filter((role) => {
     return (
       filledText(role.company) ||
       filledText(role.job_title) ||
       filledText(role.start_date) ||
       filledText(role.end_date) ||
-      filledText(role.responsibilities) ||
-      role.currently_working
+      filledText(role.responsibilities)
     );
   }).slice(0, 3);
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { signInWithOAuthAction } from '@/actions/auth';
-import Link from 'next/link';
+import { loginErrorMessage } from '@/lib/auth-flow';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 
@@ -54,7 +54,9 @@ function GoogleIcon(props: React.SVGProps<SVGSVGElement>) {
  */
 function LoginCard() {
   const searchParams = useSearchParams();
-  const initialError = searchParams.get('error');
+  // A code, never text: see LOGIN_ERRORS in lib/auth-flow.ts.
+  const initialError = loginErrorMessage(searchParams.get('error'));
+  const returnPath = searchParams.get('next');
   const [error, setError] = useState<string | null>(initialError);
   const [loadingProvider, setLoadingProvider] = useState<
     'google' | 'github' | null
@@ -64,7 +66,7 @@ function LoginCard() {
     setError(null);
     setLoadingProvider(provider);
 
-    const result = await signInWithOAuthAction(provider);
+    const result = await signInWithOAuthAction(provider, returnPath);
 
     if (!result.success || !result.url) {
       setError(result.error ?? 'Could not start sign-in. Please try again.');
@@ -120,24 +122,6 @@ function LoginCard() {
             : 'Continue with GitHub'}
         </button>
       </div>
-
-      <p className="mt-6 text-center text-xs text-text-muted">
-        By signing in, you agree to our{' '}
-        <Link
-          href="#"
-          className="font-medium text-text-secondary underline underline-offset-4 hover:text-text-primary"
-        >
-          Terms of Service
-        </Link>{' '}
-        and{' '}
-        <Link
-          href="#"
-          className="font-medium text-text-secondary underline underline-offset-4 hover:text-text-primary"
-        >
-          Privacy Policy
-        </Link>
-        .
-      </p>
     </div>
   );
 }

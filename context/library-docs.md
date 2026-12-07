@@ -471,7 +471,7 @@ Callers catch it in their existing `try` and turn it into their own service erro
 
 ### Timeouts
 
-`AI_TIMEOUT_MS = 120_000`. Every route that calls a model must also `export const maxDuration` at least that long (`context/code-standards.md`).
+`AI_TIMEOUT_MS = 120_000` is the default for a single call. Routes pass a smaller, deadline-derived `timeoutMs` so all their work fits inside `maxDuration` (`context/code-standards.md` → Routes that call a model).
 
 ### PDF input
 
@@ -751,6 +751,9 @@ const styles = StyleSheet.create({
   heading: { fontFamily: 'Inter', fontWeight: 600, fontSize: 14 },
 })
 
+// Simplified. The real one (resume-document.tsx) also takes the model's prose
+// and a `stopByMs` deadline: it re-renders at tighter densities until the
+// resume fits one page, and keeps its last render if the deadline arrives.
 export function renderResumePdf(profile: Profile): Promise<Buffer> {
   return renderToBuffer(<ResumeDocument profile={profile} />)
 }

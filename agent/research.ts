@@ -367,10 +367,12 @@ export function isBlankValue(value: string | null | undefined): boolean {
 /**
  * Keeps only tech-stack entries the research or the posting actually names.
  *
- * Measured: with the prompt already telling it not to, gemini-2.5-flash copied
- * the candidate's matched skills into the company's tech stack on 2 of 2
- * Tetrate runs — a company whose excerpt names no technology at all. So the
- * check is in code, compared with the matcher's own `skillKey` normalisation.
+ * Measured: with the prompt already telling it not to, gemini-2.5-flash (the
+ * synthesis model until 2026-12-07) copied the candidate's matched skills into
+ * the company's tech stack on 2 of 2 Tetrate runs — a company whose excerpt
+ * names no technology at all. So the check is in code, compared with the
+ * matcher's own `skillKey` normalisation, and does not depend on which model
+ * writes the dossier.
  *
  * Only removes. An entry is kept when its key equals the key of a run of one
  * to `MAX_TERM_WORDS` consecutive WHOLE words of the text — so "Envoy AI
@@ -455,9 +457,14 @@ const CLOSE_MAX_MS = 5_000;
 
 const MAX_OWNERSHIP_CHECKS = 2;
 
+/**
+ * gemini-2.5-flash until OpenRouter retired it (404) on 2026-12-07; 3.5
+ * flash-lite costs the same per token and wrote a dossier on the first attempt
+ * in the live check that day.
+ */
 const SYNTHESIS_MODEL = "google/gemini-3.5-flash-lite";
 const SYNTHESIS_TEMPERATURE = 0.4;
-/** Measured replies were 516–899 tokens; 800 would have cut off 5 of 6. */
+/** Measured on gemini-2.5-flash: replies were 516–899 tokens; 800 would have cut off 5 of 6. */
 const SYNTHESIS_MAX_TOKENS = 2048;
 
 const HOMEPAGE_INSTRUCTION =
@@ -1036,6 +1043,11 @@ export async function researchCompany(
           void late.close();
         });
       } catch (error) {
+        // Not split by cause: a full concurrent-session plan would deserve its
+        // own "the browser service was busy" copy, but Stagehand 4.2 catches
+        // every session-create failure and rethrows one generic
+        // `BrowserbaseSessionError` without the HTTP status or a `cause`, so a
+        // 429 cannot be told from an auth or server error here.
         outcome.browserFailed = true;
         console.error("[agent/research] the browser could not be opened", error);
       } finally {

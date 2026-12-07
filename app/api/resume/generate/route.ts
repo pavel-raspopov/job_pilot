@@ -4,7 +4,7 @@ import { z } from "zod";
 import {
   AI_ROUTE,
   checkAiRateLimit,
-  recordAiCall,
+  reserveAiCall,
   retryAfterPhrase,
 } from "@/lib/ai-rate-limit";
 import { createAiClient } from "@/lib/ai-client";
@@ -66,12 +66,36 @@ const GENERATED_RESUME_FILENAME = "generated-resume.pdf";
  * Without this the route inherits the platform's serverless default (10s on
  * Vercel Hobby, 15s on Pro) and is killed in production even though local dev
  * — which has no limit — passes every test. This is the failure mode Feature
- * 07 hit; every AI route needs the export.
+ * 07 hit; every AI route needs the export. Keep it within the hosting plan's
+ * ceiling.
  *
- * Must stay >= AI_TIMEOUT_MS (lib/ai-client.ts) and within the hosting
- * plan's ceiling.
+ * It bounds the rewrite, the render ladder, the upload and the writes
+ * together, which is why the rewrite does not get a full `AI_TIMEOUT_MS`
+ * (`lib/ai-client.ts`) — see `REWRITE_DEADLINE_MS`.
  */
 export const maxDuration = 120;
+
+/**
+ * The rewrite must end this long after the handler starts.
+ *
+ * Given its own 120 s, a slow rewrite could leave nothing for the render,
+ * upload and profile write, and a platform kill returns no JSON — the
+ * stored-text fallback (design decision 3) would never get to run. A rewrite
+ * measured ~7 s.
+ */
+const REWRITE_DEADLINE_MS = 95_000;
+
+/**
+ * The render ladder stops stepping down after this, keeping its last attempt.
+ * The remaining 15 s cover upload, profile write and signing.
+ */
+const RENDER_DEADLINE_MS = 105_000;
+
+/**
+ * A rewrite is not started with less than this left; the document renders from
+ * stored text instead. Twice the measured ~7 s.
+ */
+const MIN_REWRITE_MS = 15_000;
 
 const AUTH_ERROR = "You must be signed in to generate a resume.";
 const NO_PROFILE_ERROR =
@@ -234,10 +258,19 @@ function fail(error: string): NextResponse {
  * Asks the model for rewritten prose. Never throws: any failure returns an
  * empty result and the document renders from stored profile text instead
  * (design decision 3 — a failed rewrite degrades to plain-but-correct).
+ *
+ * `timeoutMs` is what the request has left for the call, not a fresh window.
  */
-async function rewriteProse(profile: Profile): Promise<ResumeProse> {
+async function rewriteProse(profile: Profile, timeoutMs: number): Promise<ResumeProse> {
+  if (timeoutMs < MIN_REWRITE_MS) {
+    console.error("[api/resume/generate] too little time left to rewrite", {
+      leftMs: timeoutMs,
+    });
+    return {};
+  }
+
   try {
-    const aiClient = await createAiClient();
+    const aiClient = await createAiClient(timeoutMs);
     const completion = await aiClient.ai.chat.completions.create({
       model: GENERATION_MODEL,
       messages: [
@@ -251,11 +284,24 @@ async function rewriteProse(profile: Profile): Promise<ResumeProse> {
       toolChoice: "required",
     });
 
-    const rawArguments =
-      completion?.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
+    const choice = completion?.choices?.[0];
+    const finishReason = choice?.finish_reason ?? null;
+    const rawArguments = choice?.message?.tool_calls?.[0]?.function?.arguments;
+
+    // Reasoning tokens count against GENERATION_MAX_TOKENS, so a long think
+    // can exhaust the cap before the prose is written. Named apart from other
+    // failures: it is the signal to raise the cap, not a model fault.
+    if (finishReason === "length") {
+      console.error("[api/resume/generate] rewrite stopped at the token cap", {
+        maxTokens: GENERATION_MAX_TOKENS,
+        hasToolCall: typeof rawArguments === "string",
+      });
+    }
 
     if (typeof rawArguments !== "string") {
-      console.error("[api/resume/generate] no tool call in completion");
+      console.error("[api/resume/generate] no tool call in completion", {
+        finishReason,
+      });
       return {};
     }
 
@@ -263,7 +309,9 @@ async function rewriteProse(profile: Profile): Promise<ResumeProse> {
     try {
       parsedArguments = JSON.parse(rawArguments);
     } catch {
-      console.error("[api/resume/generate] tool arguments were not valid JSON");
+      console.error("[api/resume/generate] tool arguments were not valid JSON", {
+        finishReason,
+      });
       return {};
     }
 
@@ -364,6 +412,8 @@ export async function GET(): Promise<NextResponse> {
 }
 
 export async function POST(): Promise<NextResponse> {
+  const startedAt = Date.now();
+
   try {
     const loaded = await loadProfile();
     if (!loaded.ok) {
@@ -380,8 +430,8 @@ export async function POST(): Promise<NextResponse> {
 
     // A missing model key is a configuration fault, not the user's. Generation
     // never needed the model to succeed (design decision 3), so the document is
-    // rendered from stored text — with no allowance check, no charge and no
-    // model call. The log names the variable only, never a value.
+    // rendered from stored text with no model call. The log names the variable
+    // only, never a value.
     let modelConfigured = true;
     try {
       openRouterEnv();
@@ -393,29 +443,48 @@ export async function POST(): Promise<NextResponse> {
       );
     }
 
-    if (modelConfigured) {
-      // After the completeness gate, so an incomplete profile still gets the
-      // message that actually helps. Everything below this line is billed.
-      const verdict = await checkAiRateLimit(
-        insforge,
-        userId,
-        AI_ROUTE.resumeGenerate,
+    // Applied with or without a model. The render ladder (up to seven PDF
+    // renders) and the storage write are real work on their own, so skipping
+    // the limit whenever the key was missing let anyone loop this endpoint
+    // for unbounded renders and uploads. After the completeness gate, so an
+    // incomplete profile still gets the message that actually helps.
+    const verdict = await checkAiRateLimit(
+      insforge,
+      userId,
+      AI_ROUTE.resumeGenerate,
+    );
+    if (!verdict.allowed) {
+      return fail(
+        `${RATE_LIMIT_ERROR} Please try again ${retryAfterPhrase(
+          verdict.retryAfterSeconds,
+        )}.`,
       );
-      if (!verdict.allowed) {
-        return fail(
-          `${RATE_LIMIT_ERROR} Please try again ${retryAfterPhrase(
-            verdict.retryAfterSeconds,
-          )}.`,
-        );
-      }
-
-      // Recorded before the call, not after: the rewrite is billed even when it
-      // fails and the document falls back to stored profile text.
-      await recordAiCall(insforge, userId, AI_ROUTE.resumeGenerate);
     }
 
-    const prose: ResumeProse = modelConfigured ? await rewriteProse(profile) : {};
-    const buffer = await renderResumePdf(profile, prose);
+    // Reserved before the work, not recorded after it: the rewrite is billed
+    // even when it fails and the document falls back to stored profile text,
+    // and reserving holds when requests are fired together (`reserveAiCall`).
+    const reservation = await reserveAiCall(
+      insforge,
+      userId,
+      AI_ROUTE.resumeGenerate,
+    );
+    if (!reservation.allowed) {
+      return fail(
+        `${RATE_LIMIT_ERROR} Please try again ${retryAfterPhrase(
+          reservation.retryAfterSeconds,
+        )}.`,
+      );
+    }
+
+    const prose: ResumeProse = modelConfigured
+      ? await rewriteProse(profile, startedAt + REWRITE_DEADLINE_MS - Date.now())
+      : {};
+    const buffer = await renderResumePdf(
+      profile,
+      prose,
+      startedAt + RENDER_DEADLINE_MS,
+    );
 
     // `upload()` takes File | Blob, not a Node Buffer — which is exactly what
     // renderToBuffer returns. Uploading to an existing key replaces it (the

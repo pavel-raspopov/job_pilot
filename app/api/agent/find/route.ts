@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
@@ -7,7 +7,7 @@ import { scoreJobs, type ScoredMatch } from "@/agent/matcher";
 import {
   AI_ROUTE,
   checkAiRateLimit,
-  recordAiCall,
+  reserveAiCall,
   retryAfterPhrase,
 } from "@/lib/ai-rate-limit";
 import { createInsforgeServer } from "@/lib/insforge-server";
@@ -24,11 +24,32 @@ import type { FindActionResult } from "@/types";
  * `scoreJobs`; none when every listing is already saved with a score) plus one
  * request against a shared Adzuna quota. Only listings the user does not
  * already have are saved — `jobs.external_id` is the key — and only those, plus
- * saved ones whose first scoring failed, are scored. `maxDuration`
- * must be at least `AI_TIMEOUT_MS` (120s) or the route inherits the platform
- * default and dies in production while passing every local test.
+ * saved ones whose first scoring failed, are scored.
+ *
+ * Without `maxDuration` the route inherits the platform default (10s on Vercel
+ * Hobby) and dies in production while passing every local test. 120s is not a
+ * model call's worth of headroom on its own — see `SCORING_DEADLINE_MS`.
  */
 export const maxDuration = 120;
+
+/**
+ * Every scoring call must end this long after the handler starts.
+ *
+ * The route's 120s covers Adzuna (bounded at 10s in `agent/adzuna.ts`), up to
+ * two scoring calls, then the upsert, up to ten fill-in updates, the run row's
+ * final write and the post-response analytics flush. Each scoring call used to
+ * get its own full 120s, so a slow reply plus the retry could outlive the
+ * function: the platform kill returns no JSON, leaves the run row at 'running'
+ * and drops listings that are only saved after scoring. Twenty seconds after
+ * the deadline is ample for the writes, which take well under a second each.
+ */
+const SCORING_DEADLINE_MS = 100_000;
+
+/**
+ * Longest the post-response analytics flush may hold the function open. Fits
+ * inside the reserve `SCORING_DEADLINE_MS` leaves.
+ */
+const ANALYTICS_FLUSH_MAX_MS = 5_000;
 
 type InsforgeServerClient = Awaited<ReturnType<typeof createInsforgeServer>>;
 
@@ -85,6 +106,7 @@ async function finishRun(
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  const startedAt = Date.now();
   // Declared outside the try so an unexpected throw can still mark the run
   // failed rather than leaving it stuck at 'running' forever — the dashboard's
   // activity feed reads these.
@@ -143,13 +165,30 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     // ---- everything below this line is billed ----------------------------
 
-    // The check runs before Adzuna so the hourly ceiling bounds the shared
-    // provider quota as well as model spend.
+    // Both run before Adzuna so the hourly ceiling bounds the shared provider
+    // quota as well as model spend. The check refuses the ordinary over-limit
+    // search without writing anything; the reservation then charges the slot
+    // in a way requests fired together cannot all slip under — see
+    // `reserveAiCall`.
+    //
+    // The slot is spent from here on, whatever happens next: a query returning
+    // nothing still spends a request against Adzuna's shared quota, and so does
+    // one Adzuna refuses. Charging only searches that succeeded would let a
+    // loop of failing or empty queries drain that quota for free. So no error
+    // message below may promise that a failed search did not count.
     const verdict = await checkAiRateLimit(insforge, userId, AI_ROUTE.agentFind);
     if (!verdict.allowed) {
       return fail(
         `${RATE_LIMIT_ERROR} Please try again ${retryAfterPhrase(
           verdict.retryAfterSeconds,
+        )}.`,
+      );
+    }
+    const reservation = await reserveAiCall(insforge, userId, AI_ROUTE.agentFind);
+    if (!reservation.allowed) {
+      return fail(
+        `${RATE_LIMIT_ERROR} Please try again ${retryAfterPhrase(
+          reservation.retryAfterSeconds,
         )}.`,
       );
     }
@@ -182,6 +221,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     runId = newRunId;
 
     capture(userId, "job_search_started", { userId, jobTitle, location });
+    // Registered once, here, so every path from now on — success, empty,
+    // provider failure, a throw — flushes this event and any `job_found`
+    // captured later, and no path flushes twice.
+    flushAnalyticsAfterResponse();
 
     const search = await searchJobs(jobTitle, location);
 
@@ -190,16 +233,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       await finishRun(insforge, runId, userId, "failed", 0);
       return fail(SEARCH_ERROR);
     }
-
-    // Recorded as soon as the provider answers, and deliberately BEFORE the
-    // zero-result branch below. The slot counts a search that reached Adzuna,
-    // not strictly one that reached the model: a query returning nothing still
-    // spends a request against the provider's shared free-tier quota, so if it
-    // cost no slot, a loop of zero-result queries would drain that quota while
-    // the limiter sat at zero — defeating the reason the check runs before the
-    // provider at all. A provider outage still costs nothing; that path
-    // returned above.
-    await recordAiCall(insforge, userId, AI_ROUTE.agentFind);
 
     const jobsFound = search.jobs.length;
 
@@ -248,7 +281,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     // One call for both batches. `scoreJobs` aligns its result to its input, so
     // the first `fresh.length` entries belong to `fresh` — not to `search.jobs`.
-    const matches = await scoreJobs(profile, [...fresh, ...unscored]);
+    const matches = await scoreJobs(
+      profile,
+      [...fresh, ...unscored],
+      startedAt + SCORING_DEADLINE_MS,
+    );
     const freshMatches = matches.slice(0, fresh.length);
 
     const filledIn = await fillMissingScores(
@@ -337,7 +374,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       (score) => (score ?? 0) >= HIGH_MATCH_THRESHOLD,
     ).length;
 
-    await recordFoundJobs(userId, savedScores);
+    recordFoundJobs(userId, savedScores);
 
     revalidatePath("/find-jobs");
 
@@ -466,34 +503,46 @@ function capture(
 }
 
 /**
- * One `job_found` per newly saved job, then an explicit flush. A re-found
- * listing is not counted again.
+ * Flushes every event this request captured, once the response has gone.
  *
  * `lib/posthog-server.ts` builds the client with `flushAt: 1`, so each capture
- * starts a request immediately — but nothing awaits it. A serverless function
- * can be frozen the moment its response is returned, dropping up to ten events,
- * which are exactly the events the analytics dashboard is built from.
+ * starts a request immediately — but nothing awaits it, and a serverless
+ * function can be frozen the moment its response is returned. Flushing only
+ * on the save path dropped `job_search_started` from every empty, refused or
+ * failed search. `after()` runs on every path, including a throw, and still
+ * inside `maxDuration`; the bound keeps a hanging ingest from lingering, the
+ * same reasoning as the research route's flush.
  *
  * Not `shutdown()`: the client is a module singleton the next request reuses.
  */
-async function recordFoundJobs(
-  userId: string,
-  scores: (number | null)[],
-): Promise<void> {
+function flushAnalyticsAfterResponse(): void {
   try {
     const client = getPostHogClient();
     if (!client) {
       return;
     }
-    for (const matchScore of scores) {
-      client.capture({
-        distinctId: userId,
-        event: "job_found",
-        properties: { userId, source: "search", matchScore },
-      });
-    }
-    await client.flush();
+    after(async () => {
+      try {
+        await Promise.race([
+          client.flush(),
+          new Promise<void>((resolve) => setTimeout(resolve, ANALYTICS_FLUSH_MAX_MS)),
+        ]);
+      } catch (error) {
+        console.error("[api/agent/find] analytics flush failed", error);
+      }
+    });
   } catch (error) {
-    console.error("[api/agent/find] analytics flush failed", error);
+    console.error("[api/agent/find] could not schedule the analytics flush", error);
+  }
+}
+
+/**
+ * One `job_found` per newly saved job. A re-found listing is not counted
+ * again. Flushed by `flushAnalyticsAfterResponse`, registered earlier in the
+ * request.
+ */
+function recordFoundJobs(userId: string, scores: (number | null)[]): void {
+  for (const matchScore of scores) {
+    capture(userId, "job_found", { userId, source: "search", matchScore });
   }
 }

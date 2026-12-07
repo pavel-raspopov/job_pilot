@@ -1,24 +1,46 @@
 import { unstable_rethrow } from "next/navigation";
 import type { createInsforgeServer } from "@/lib/insforge-server";
+import { parseCompanyDossier } from "@/lib/parse-job";
 
 type InsforgeServerClient = Awaited<ReturnType<typeof createInsforgeServer>>;
 
 /**
- * The columns the stat cards and charts need, and nothing else — never the
- * dossier itself. Both are computed from one read of these rows, so they
- * cannot disagree.
+ * When a job's research was saved, or null when the job does not count as
+ * researched. THE dashboard's one "is researched" test, shared by the stat
+ * card, the research chart and Recent Activity, so the three cannot disagree.
+ *
+ * Researched means the stored value is a dossier the job page would show
+ * (`parseCompanyDossier`) AND its `researchedAt` parses. A malformed dossier
+ * makes the job page say "No research yet", so counting it here would show
+ * research the user cannot open; a dossier with no usable time cannot be
+ * placed on a day or in the activity order.
+ */
+export function researchedAtOf(companyResearch: unknown): string | null {
+  const dossier = parseCompanyDossier(companyResearch);
+  if (dossier === null) return null;
+  return Number.isFinite(Date.parse(dossier.researchedAt)) ? dossier.researchedAt : null;
+}
+
+/**
+ * The columns the stat cards and charts need. The dossier is read only to be
+ * judged by `researchedAtOf` and is not kept. Both are computed from one read
+ * of these rows, so they cannot disagree.
  */
 export type DashboardJobRow = {
   id: string;
   match_score: number | null;
   found_at: string | null;
   company: string | null;
-  /** `company_research->>researchedAt`: set by code on every saved dossier. */
+  /** `researchedAtOf(company_research)`: null when the job is not researched. */
   researched_at: string | null;
 };
 
-const SELECT =
-  "id, match_score, found_at, company, researched_at:company_research->>researchedAt";
+/**
+ * The whole dossier, not `company_research->>researchedAt`: the shortcut
+ * counted a dossier the job page rejects. Unresearched jobs carry a null here,
+ * so the extra bytes are only those of researched jobs.
+ */
+const SELECT = "id, match_score, found_at, company, company_research";
 
 const PAGE_SIZE = 1000;
 /** A ceiling, not an expected path: 50 requests is at least 50,000 jobs. */
@@ -37,7 +59,7 @@ function parseDashboardJobRow(row: unknown): DashboardJobRow | null {
     match_score: typeof row.match_score === "number" ? row.match_score : null,
     found_at: text(row.found_at),
     company: text(row.company),
-    researched_at: text(row.researched_at),
+    researched_at: researchedAtOf(row.company_research),
   };
 }
 

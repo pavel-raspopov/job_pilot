@@ -56,8 +56,9 @@ function countByDay(
  * render needs no timezone and the client cannot disagree with it.
  *
  * - Jobs count on the day of `found_at`, when they were first found.
- * - Research counts per job on the day of `researched_at`. Two jobs at one
- *   company count twice: this is activity, not the distinct-company card.
+ * - Research counts per job on the day of `researched_at`, which is null
+ *   unless the shared `researchedAtOf` test accepted the dossier. Two jobs at
+ *   one company count twice: this is activity, not the distinct-company card.
  * - A score from 0 to 100 goes to band `min(4, floor(score / 20))`. A `null`
  *   score is unscored. A score outside 0–100 cannot be stored (CHECK
  *   constraint); if one appears it is counted nowhere rather than as unscored.

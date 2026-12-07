@@ -531,6 +531,11 @@ function countPdfPages(buffer: Buffer): number {
  * Retries cost CPU only. No model call is repeated, the rewritten prose is
  * reused across attempts, and the common case fits on the first one.
  *
+ * `stopByMs` (epoch ms) ends the descent early, keeping the last attempt: the
+ * route's `maxDuration` also has to cover the upload and the profile write,
+ * and a two-page resume the user receives beats a one-page one the platform
+ * kills before it is saved.
+ *
  * Lives here rather than in the route so the JSX stays in a `.tsx` file —
  * Next.js documents route handlers as `route.ts` / `route.js` only — and so
  * every `@react-pdf/renderer` import sits in this one server-only module.
@@ -538,10 +543,18 @@ function countPdfPages(buffer: Buffer): number {
 export async function renderResumePdf(
   profile: Profile,
   prose?: ResumeProse,
+  stopByMs?: number,
 ): Promise<Buffer> {
   let rendered: Buffer | null = null;
+  let outOfTime = false;
 
   for (const budget of PAGE_FIT_LADDER) {
+    // Never before the first rung: something has to be returned.
+    if (rendered !== null && stopByMs !== undefined && Date.now() >= stopByMs) {
+      outOfTime = true;
+      break;
+    }
+
     rendered = await renderToBuffer(
       <ResumeDocument profile={profile} prose={prose} budget={budget} />,
     );
@@ -551,13 +564,16 @@ export async function renderResumePdf(
     }
   }
 
-  // Every rung overflowed: a profile long enough that even the tightest layout
-  // at three bullets per role will not fit. Returning the last attempt beats
-  // returning nothing, but it is worth knowing that it happened.
+  // Every rung tried overflowed: a profile long enough that even the tightest
+  // layout at three bullets per role will not fit, or the deadline stopped the
+  // descent. Returning the last attempt beats returning nothing, but it is
+  // worth knowing that it happened.
   console.error("[resume-document] could not fit the resume on one page", {
     roles: renderableRoles(profile).length,
     skills: profile.skills.length,
+    // Non-null: the first rung always renders, so the loop always assigned.
     pages: countPdfPages(rendered as Buffer),
+    outOfTime,
   });
 
   // Non-null: PAGE_FIT_LADDER is never empty, so the loop always assigned.

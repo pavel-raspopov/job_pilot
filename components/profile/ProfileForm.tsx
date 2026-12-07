@@ -1,7 +1,13 @@
 "use client";
 
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ChevronDown, Plus, X } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import { ChevronDown, Plus, Trash2, X } from "lucide-react";
 import posthog from "posthog-js";
 import { saveProfile } from "@/actions/profile";
 import { ResumeUpload } from "@/components/profile/ResumeUpload";
@@ -150,7 +156,8 @@ function draftFromForm(form: HTMLFormElement): Draft {
       "experience_level",
       isExperienceLevel,
     ),
-    years_experience: years !== null && Number.isFinite(years) ? years : null,
+    years_experience:
+      years !== null && Number.isFinite(years) ? Math.round(years) : null,
     education:
       degree === null && field === null && institution === null && year === null
         ? null
@@ -211,6 +218,60 @@ function rolesFromExtracted(roles: WorkExperienceRole[]): FormRole[] {
 }
 
 const MAX_ROLES = 3;
+
+/**
+ * Input caps mirroring the server's limits in `actions/profile.ts`, so a user
+ * meets them while typing rather than as an error after Save. The server
+ * checks again; these are for the user, not for safety.
+ */
+const MAX_YEARS_EXPERIENCE = 80;
+const TAG_MAX_LENGTH = 100;
+const ROLE_TEXT_MAX_LENGTH = 200;
+const ROLE_RESPONSIBILITIES_MAX_LENGTH = 5_000;
+
+/** How long "Profile saved" stays on screen. */
+const SAVED_STATUS_MS = 4_000;
+
+const SAVE_ERROR = "Failed to save profile";
+const SAVE_REJECTED_ERROR =
+  "Could not reach the server, so nothing was saved. Check your connection and try again.";
+
+type FieldErrors = Record<string, string>;
+
+function errorId(name: string): string {
+  return `${name}-error`;
+}
+
+/**
+ * ARIA wiring for an input the server rejected, so a screen reader announces
+ * the field as invalid and reads its message when it is focused.
+ */
+function fieldA11y(
+  fieldErrors: FieldErrors,
+  name: string,
+): { "aria-invalid"?: true; "aria-describedby"?: string } {
+  return fieldErrors[name] === undefined
+    ? {}
+    : { "aria-invalid": true, "aria-describedby": errorId(name) };
+}
+
+function FieldError({
+  fieldErrors,
+  name,
+}: {
+  fieldErrors: FieldErrors;
+  name: string;
+}) {
+  const message = fieldErrors[name];
+  if (message === undefined) {
+    return null;
+  }
+  return (
+    <p id={errorId(name)} className="mt-1.5 text-xs text-error">
+      {message}
+    </p>
+  );
+}
 
 const INPUT_CLASS =
   "w-full rounded-md border border-border bg-surface px-3 py-2 text-sm font-medium text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-accent focus:border-accent disabled:bg-surface-secondary disabled:text-text-muted disabled:cursor-not-allowed";
@@ -323,6 +384,7 @@ function TagInput({
   tags,
   onAdd,
   onRemove,
+  fieldErrors,
 }: {
   id: string;
   label: string;
@@ -330,6 +392,7 @@ function TagInput({
   tags: string[];
   onAdd: (tag: string) => void;
   onRemove: (tag: string) => void;
+  fieldErrors: FieldErrors;
 }) {
   const [value, setValue] = useState("");
 
@@ -359,14 +422,17 @@ function TagInput({
           type="text"
           value={value}
           placeholder={placeholder}
+          maxLength={TAG_MAX_LENGTH}
           onChange={(event) => setValue(event.target.value)}
           onKeyDown={handleKeyDown}
           className={INPUT_CLASS}
+          {...fieldA11y(fieldErrors, id)}
         />
         <button type="button" onClick={add} className={SECONDARY_BUTTON_CLASS}>
           Add
         </button>
       </div>
+      <FieldError fieldErrors={fieldErrors} name={id} />
       {tags.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-2">
           {tags.map((tag) => (
@@ -409,7 +475,21 @@ export function ProfileForm({
     rolesFromProfile(profile),
   );
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [saving, setSaving] = useState(false);
+  /**
+   * Bumped on each successful save. A save of an already-complete profile
+   * changes nothing else on screen, so without it a click looked ignored.
+   */
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (savedAt === null) {
+      return;
+    }
+    const timer = setTimeout(() => setSavedAt(null), SAVED_STATUS_MS);
+    return () => clearTimeout(timer);
+  }, [savedAt]);
 
   /**
    * The live `<form>`, so extraction can read back what the user has typed
@@ -470,8 +550,10 @@ export function ProfileForm({
         ...(extracted.experience_level !== undefined && {
           experience_level: extracted.experience_level,
         }),
+        // Rounded because the column is an integer: a model reading "4.5
+        // years" would otherwise put a value in the form that cannot be saved.
         ...(extracted.years_experience !== undefined && {
-          years_experience: extracted.years_experience,
+          years_experience: Math.round(extracted.years_experience),
         }),
         education: mergeEducation(base.education, extracted.education),
         ...(extracted.job_titles_seeking !== undefined && {
@@ -500,6 +582,8 @@ export function ProfileForm({
     }
 
     setError(null);
+    setFieldErrors({});
+    setSavedAt(null);
     setFormKey((key) => key + 1);
   };
 
@@ -523,6 +607,16 @@ export function ProfileForm({
     setRoles(roles.map((role, i) => (i === index ? { ...role, ...patch } : role)));
   };
 
+  /**
+   * Removing the last role leaves one empty card rather than none, so the
+   * section never collapses to a lone "Add role" link. An empty role is not
+   * saved (`stripBlankRoles`), so this still clears the stored experience.
+   */
+  const removeRole = (index: number): void => {
+    const remaining = roles.filter((_, i) => i !== index);
+    setRoles(remaining.length > 0 ? remaining : [emptyRole()]);
+  };
+
   const handleSubmit = async (
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> => {
@@ -534,6 +628,8 @@ export function ProfileForm({
     savingRef.current = true;
 
     setError(null);
+    setFieldErrors({});
+    setSavedAt(null);
     setSaving(true);
 
     const formData = new FormData(event.currentTarget);
@@ -550,17 +646,28 @@ export function ProfileForm({
     }));
     formData.set("work_experience", JSON.stringify(payloadRoles));
 
-    const result = await saveProfile(formData);
-    savingRef.current = false;
-    setSaving(false);
+    // The action returns its own failures, but the call itself can reject —
+    // offline, a body over the server limit, a deploy swapping the action id.
+    // Without the finally, that left the guard set and "Saving…" on screen for
+    // good, with no error and no way to retry short of a reload.
+    try {
+      const result = await saveProfile(formData);
 
-    if (!result.success) {
-      setError(result.error ?? "Failed to save profile");
-      return;
-    }
+      if (!result.success) {
+        setError(result.error ?? SAVE_ERROR);
+        setFieldErrors(result.fieldErrors ?? {});
+        return;
+      }
 
-    if (result.completedNow) {
-      posthog.capture("profile_completed", { userId });
+      setSavedAt(Date.now());
+      if (result.completedNow) {
+        posthog.capture("profile_completed", { userId });
+      }
+    } catch {
+      setError(SAVE_REJECTED_ERROR);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -601,7 +708,9 @@ export function ProfileForm({
                   type="text"
                   defaultValue={draft?.full_name ?? ""}
                   className={INPUT_CLASS}
+                  {...fieldA11y(fieldErrors, "full_name")}
                 />
+                <FieldError fieldErrors={fieldErrors} name="full_name" />
               </div>
               <div>
                 <label htmlFor="email" className={LABEL_CLASS}>
@@ -626,7 +735,9 @@ export function ProfileForm({
                   defaultValue={draft?.phone ?? ""}
                   placeholder="+1 (555) 000-0000"
                   className={INPUT_CLASS}
+                  {...fieldA11y(fieldErrors, "phone")}
                 />
+                <FieldError fieldErrors={fieldErrors} name="phone" />
               </div>
               <div>
                 <label htmlFor="location" className={LABEL_CLASS}>
@@ -639,19 +750,29 @@ export function ProfileForm({
                   defaultValue={draft?.location ?? ""}
                   placeholder="City, Country"
                   className={INPUT_CLASS}
+                  {...fieldA11y(fieldErrors, "location")}
                 />
+                <FieldError fieldErrors={fieldErrors} name="location" />
               </div>
               <div>
                 <label htmlFor="linkedin-url" className={LABEL_CLASS}>
                   LinkedIn URL
                 </label>
+                {/* Text, not `type="url"`: the browser would block a bare
+                    `linkedin.com/in/name`, which the server accepts and
+                    prefixes with https://. */}
                 <input
                   id="linkedin-url"
                   name="linkedin_url"
-                  type="url"
+                  type="text"
+                  inputMode="url"
+                  autoComplete="url"
                   defaultValue={draft?.linkedin_url ?? ""}
+                  placeholder="linkedin.com/in/your-name"
                   className={INPUT_CLASS}
+                  {...fieldA11y(fieldErrors, "linkedin_url")}
                 />
+                <FieldError fieldErrors={fieldErrors} name="linkedin_url" />
               </div>
               <div>
                 <label htmlFor="portfolio-url" className={LABEL_CLASS}>
@@ -660,10 +781,13 @@ export function ProfileForm({
                 <input
                   id="portfolio-url"
                   name="portfolio_url"
-                  type="url"
+                  type="text"
+                  inputMode="url"
                   defaultValue={draft?.portfolio_url ?? ""}
                   className={INPUT_CLASS}
+                  {...fieldA11y(fieldErrors, "portfolio_url")}
                 />
+                <FieldError fieldErrors={fieldErrors} name="portfolio_url" />
               </div>
               <SelectField
                 id="work-authorization"
@@ -690,7 +814,9 @@ export function ProfileForm({
                   type="text"
                   defaultValue={draft?.current_title ?? ""}
                   className={INPUT_CLASS}
+                  {...fieldA11y(fieldErrors, "current_title")}
                 />
+                <FieldError fieldErrors={fieldErrors} name="current_title" />
               </div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <SelectField
@@ -709,6 +835,8 @@ export function ProfileForm({
                     name="years_experience"
                     type="number"
                     min={0}
+                    max={MAX_YEARS_EXPERIENCE}
+                    step={1}
                     defaultValue={
                       draft.years_experience === null ||
                       draft.years_experience === undefined
@@ -716,6 +844,11 @@ export function ProfileForm({
                         : draft.years_experience
                     }
                     className={INPUT_CLASS}
+                    {...fieldA11y(fieldErrors, "years_experience")}
+                  />
+                  <FieldError
+                    fieldErrors={fieldErrors}
+                    name="years_experience"
                   />
                 </div>
               </div>
@@ -726,6 +859,7 @@ export function ProfileForm({
                 tags={skills}
                 onAdd={(tag) => addTag(skills, setSkills, tag)}
                 onRemove={(tag) => setSkills(skills.filter((s) => s !== tag))}
+                fieldErrors={fieldErrors}
               />
               <TagInput
                 id="industries"
@@ -736,11 +870,19 @@ export function ProfileForm({
                 onRemove={(tag) =>
                   setIndustries(industries.filter((i) => i !== tag))
                 }
+                fieldErrors={fieldErrors}
               />
             </div>
           </fieldset>
 
-          <fieldset className="py-6">
+          <fieldset
+            className="py-6"
+            aria-describedby={
+              fieldErrors.work_experience === undefined
+                ? undefined
+                : errorId("work_experience")
+            }
+          >
             <legend className="float-left text-sm font-semibold text-text-primary">
               Work Experience
             </legend>
@@ -760,6 +902,20 @@ export function ProfileForm({
                   key={index}
                   className="space-y-4 rounded-md border border-border p-4"
                 >
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-medium uppercase tracking-wide text-text-muted">
+                      Role {index + 1}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => removeRole(index)}
+                      aria-label={`Remove role ${index + 1}`}
+                      className="flex items-center gap-1 rounded-md text-sm font-medium text-text-secondary transition-colors hover:text-error focus:outline-none focus:ring-1 focus:ring-accent"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      Remove
+                    </button>
+                  </div>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <label
@@ -772,6 +928,7 @@ export function ProfileForm({
                         id={`company-${index}`}
                         type="text"
                         value={role.company}
+                        maxLength={ROLE_TEXT_MAX_LENGTH}
                         placeholder="E.g. Vercel"
                         onChange={(event) =>
                           updateRole(index, { company: event.target.value })
@@ -790,6 +947,7 @@ export function ProfileForm({
                         id={`job-title-${index}`}
                         type="text"
                         value={role.jobTitle}
+                        maxLength={ROLE_TEXT_MAX_LENGTH}
                         placeholder="E.g. Frontend Engineer"
                         onChange={(event) =>
                           updateRole(index, { jobTitle: event.target.value })
@@ -862,6 +1020,7 @@ export function ProfileForm({
                       id={`responsibilities-${index}`}
                       rows={3}
                       value={role.responsibilities}
+                      maxLength={ROLE_RESPONSIBILITIES_MAX_LENGTH}
                       placeholder="Describe your impact in this role"
                       onChange={(event) =>
                         updateRole(index, {
@@ -874,6 +1033,7 @@ export function ProfileForm({
                 </div>
               ))}
             </div>
+            <FieldError fieldErrors={fieldErrors} name="work_experience" />
           </fieldset>
 
           <fieldset className="py-6">
@@ -898,7 +1058,9 @@ export function ProfileForm({
                   type="text"
                   defaultValue={draft?.education?.field ?? ""}
                   className={INPUT_CLASS}
+                  {...fieldA11y(fieldErrors, "education_field")}
                 />
+                <FieldError fieldErrors={fieldErrors} name="education_field" />
               </div>
               <div>
                 <label htmlFor="institution" className={LABEL_CLASS}>
@@ -911,6 +1073,11 @@ export function ProfileForm({
                   defaultValue={draft?.education?.institution ?? ""}
                   placeholder="E.g. State University"
                   className={INPUT_CLASS}
+                  {...fieldA11y(fieldErrors, "education_institution")}
+                />
+                <FieldError
+                  fieldErrors={fieldErrors}
+                  name="education_institution"
                 />
               </div>
               <div>
@@ -925,7 +1092,9 @@ export function ProfileForm({
                   defaultValue={draft?.education?.year ?? ""}
                   placeholder="YYYY"
                   className={INPUT_CLASS}
+                  {...fieldA11y(fieldErrors, "education_year")}
                 />
+                <FieldError fieldErrors={fieldErrors} name="education_year" />
               </div>
             </div>
           </fieldset>
@@ -945,6 +1114,11 @@ export function ProfileForm({
                   type="text"
                   defaultValue={draft.job_titles_seeking?.join(", ") ?? ""}
                   className={INPUT_CLASS}
+                  {...fieldA11y(fieldErrors, "job_titles_seeking")}
+                />
+                <FieldError
+                  fieldErrors={fieldErrors}
+                  name="job_titles_seeking"
                 />
               </div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -966,6 +1140,11 @@ export function ProfileForm({
                     defaultValue={draft?.salary_expectation ?? ""}
                     placeholder="E.g. $120k+"
                     className={INPUT_CLASS}
+                    {...fieldA11y(fieldErrors, "salary_expectation")}
+                  />
+                  <FieldError
+                    fieldErrors={fieldErrors}
+                    name="salary_expectation"
                   />
                 </div>
               </div>
@@ -980,6 +1159,11 @@ export function ProfileForm({
                   defaultValue={draft.preferred_locations?.join(", ") ?? ""}
                   placeholder="E.g. New York, London"
                   className={INPUT_CLASS}
+                  {...fieldA11y(fieldErrors, "preferred_locations")}
+                />
+                <FieldError
+                  fieldErrors={fieldErrors}
+                  name="preferred_locations"
                 />
               </div>
             </div>
@@ -992,6 +1176,14 @@ export function ProfileForm({
               {error}
             </p>
           ) : null}
+          {/* Always mounted: a live region added together with its text is
+              often not announced, so only the text inside it comes and goes. */}
+          <p
+            className="mb-3 text-sm text-success-foreground empty:hidden"
+            role="status"
+          >
+            {savedAt !== null ? "Profile saved." : null}
+          </p>
           <button
             type="submit"
             disabled={saving}

@@ -19,11 +19,13 @@ import { openRouterEnv } from "@/lib/env";
 
 /**
  * A real model call can take well over the default 30 s: extraction sends a
- * whole PDF. Callers that must end by a deadline pass a shorter `timeoutMs`.
+ * whole PDF. This is the ceiling for ONE call, not a route's budget.
  *
- * Any route using this client must also set `export const maxDuration` to at
- * least this value, or the platform kills the request first. See the note on
- * `maxDuration` in the AI routes.
+ * A route's `maxDuration` bounds everything it does — every model call in
+ * sequence, plus the work after them. With `maxDuration = 120` the full window
+ * fits exactly one call and nothing else, and a platform kill returns no JSON
+ * and runs no fallback. So the AI routes derive a deadline from the handler's
+ * start and pass `createAiClient(remaining time minus a reserve)` instead.
  */
 export const AI_TIMEOUT_MS = 120_000;
 
@@ -100,13 +102,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** OpenRouter's error code: a number for HTTP-mapped errors, sometimes a string. */
+/** Longest provider error code carried into an `AiProviderError` message. */
+const MAX_ERROR_CODE_CHARS = 64;
+
+/**
+ * OpenRouter's error code: a number for HTTP-mapped errors, sometimes a string.
+ *
+ * A string code is provider-chosen text that lands in a log line via the error
+ * message, so it is held to an identifier's shape and length — anything else
+ * could carry prompt text or forge a log line.
+ */
 function errorCodeOf(error: unknown): string | undefined {
   if (!isRecord(error)) {
     return undefined;
   }
   const { code } = error;
-  return typeof code === "number" || typeof code === "string" ? String(code) : undefined;
+  if (typeof code === "number") {
+    return String(code);
+  }
+  if (typeof code !== "string") {
+    return undefined;
+  }
+  const safe = code.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, MAX_ERROR_CODE_CHARS);
+  return safe.length > 0 ? safe : undefined;
 }
 
 function statusOf(error: unknown, fallback: number): number {
@@ -149,6 +167,50 @@ export function toOpenRouterBody(params: AiChatParams): Record<string, unknown> 
   return body;
 }
 
+function optionalString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * Only calls with a string `function.name` and string `function.arguments`.
+ * A malformed entry is dropped rather than passed on: to a caller it looks the
+ * same as a missing call, which every caller already handles.
+ */
+function toToolCalls(value: unknown): AiToolCall[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const calls: AiToolCall[] = [];
+  for (const call of value) {
+    if (!isRecord(call) || !isRecord(call.function)) {
+      continue;
+    }
+    const { name, arguments: rawArguments } = call.function;
+    if (typeof name !== "string" || typeof rawArguments !== "string") {
+      continue;
+    }
+    calls.push({
+      id: optionalString(call.id),
+      type: "function",
+      function: { name, arguments: rawArguments },
+    });
+  }
+  return calls;
+}
+
+function toChoice(choice: Record<string, unknown>): AiChatCompletion["choices"][number] {
+  const message = isRecord(choice.message) ? choice.message : {};
+  return {
+    index: typeof choice.index === "number" ? choice.index : undefined,
+    finish_reason: optionalString(choice.finish_reason) ?? null,
+    message: {
+      role: optionalString(message.role),
+      content: optionalString(message.content) ?? null,
+      tool_calls: toToolCalls(message.tool_calls),
+    },
+  };
+}
+
 /** Design D3: OpenRouter's body → the SDK-shaped completion, or a throw. */
 export function fromOpenRouterBody(body: unknown): AiChatCompletion {
   if (!isRecord(body)) {
@@ -170,9 +232,12 @@ export function fromOpenRouterBody(body: unknown): AiChatCompletion {
   const usage = isRecord(body.usage) ? body.usage : undefined;
   const number = (value: unknown) => (typeof value === "number" ? value : 0);
 
+  // Built field by field rather than cast: every caller reads `tool_calls` and
+  // `content` straight off this object, so the shape is checked here once.
   return {
-    ...(body as Omit<AiChatCompletion, "usage">),
-    choices: choices as AiChatCompletion["choices"],
+    id: optionalString(body.id),
+    model: optionalString(body.model),
+    choices: choices.filter(isRecord).map(toChoice),
     usage:
       usage === undefined
         ? undefined
@@ -199,7 +264,9 @@ async function create(params: AiChatParams, timeoutMs: number): Promise<AiChatCo
         "X-Title": "JobPilot",
       },
       body: JSON.stringify(toOpenRouterBody(params)),
-      signal: AbortSignal.timeout(timeoutMs),
+      // A budget derived from a deadline can reach zero or below; a negative
+      // value would throw a RangeError and read as a network failure.
+      signal: AbortSignal.timeout(Math.max(1, Math.floor(timeoutMs))),
     });
     text = await response.text();
   } catch (error) {
@@ -228,7 +295,8 @@ async function create(params: AiChatParams, timeoutMs: number): Promise<AiChatCo
  * The client for model calls, with the long timeout above.
  *
  * `timeoutMs` is for a call that must end by a deadline rather than after the
- * full window — company research's synthesis has whatever its run has left.
+ * full window — every AI route passes what its own clock has left (see
+ * `AI_TIMEOUT_MS`).
  *
  * Still `async`, though it awaits nothing since it stopped reading the session
  * cookies the InsForge SDK needed, so no caller's `await` had to change. It

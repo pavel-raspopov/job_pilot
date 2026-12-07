@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, Info, RefreshCw, Search } from "lucide-react";
 import { parseCompanyDossier } from "@/lib/parse-job";
@@ -27,6 +27,10 @@ const SECONDARY_BUTTON_CLASS =
 const SECTION_HEADING_CLASS = "text-xs font-medium uppercase tracking-wide text-text-secondary";
 
 const NETWORK_ERROR = "Could not reach JobPilot. Check your connection and try again.";
+const SERVER_FAILURE_ERROR =
+  "Company research stopped before it finished. It may have counted towards today's allowance. Reload the page to see whether it was saved before trying again.";
+const IN_PROGRESS_ERROR =
+  "Research is already running for this job, perhaps in another tab. Reload the page in a minute or two to see the result.";
 
 type CompanyResearchProps = {
   jobId: string;
@@ -34,8 +38,39 @@ type CompanyResearchProps = {
   initialDossier: CompanyDossier | null;
 };
 
-/** "Researched 2 hours ago", "Researched just now", "Researched Oct 1, 2026". */
-function researchedLabel(iso: string): string {
+const ABSOLUTE_DATE = new Intl.DateTimeFormat("en-US", {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+const subscribeToNothing = () => () => {};
+
+/**
+ * False during the server render and the hydration pass, true after. A
+ * relative time reads `Date.now()`, which differs between the server render
+ * and hydration, so React would see two different texts; the date alone is the
+ * same on both (fixed locale and UTC), and the relative label replaces it once
+ * the card is mounted.
+ */
+function useHydrated(): boolean {
+  return useSyncExternalStore(
+    subscribeToNothing,
+    () => true,
+    () => false,
+  );
+}
+
+/**
+ * "Researched 2 hours ago", "Researched just now", "Researched Oct 1, 2026".
+ * Before hydration, always the date form — see `useHydrated`.
+ */
+function researchedLabel(iso: string, hydrated: boolean): string {
+  if (!hydrated) {
+    const ms = Date.parse(iso);
+    return Number.isFinite(ms) ? `Researched ${ABSOLUTE_DATE.format(ms)}` : "Researched";
+  }
   const relative = formatRelativeDate(iso);
   if (relative === "") {
     return "Researched";
@@ -274,6 +309,7 @@ export function CompanyResearch({ jobId, company, initialDossier }: CompanyResea
   // in one tick would otherwise both start a billed run (Feature 08's rule).
   const inFlight = useRef(false);
   const router = useRouter();
+  const hydrated = useHydrated();
 
   async function research() {
     if (inFlight.current) {
@@ -290,7 +326,31 @@ export function CompanyResearch({ jobId, company, initialDossier }: CompanyResea
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ jobId }),
       });
-      const result: unknown = await response.json();
+      // Another request already holds this job's research lock; nothing was
+      // charged. Our own copy, because it can say what to do next.
+      if (response.status === 409) {
+        setError(IN_PROGRESS_ERROR);
+        setAnnouncement("");
+        return;
+      }
+      // Every answer the route itself writes is JSON. Anything else — the
+      // platform's own timeout page, a gateway error — means the request reached
+      // the server and failed there, possibly after the run was charged, so
+      // "check your connection" would be wrong.
+      const isJson = (response.headers.get("content-type") ?? "").includes("application/json");
+      let result: unknown = null;
+      if (isJson) {
+        try {
+          result = await response.json();
+        } catch {
+          result = null;
+        }
+      }
+      if (result === null) {
+        setError(SERVER_FAILURE_ERROR);
+        setAnnouncement("");
+        return;
+      }
       const success = typeof result === "object" && result !== null && "success" in result && result.success === true;
       const saved =
         success && typeof result === "object" && result !== null && "dossier" in result
@@ -341,7 +401,7 @@ export function CompanyResearch({ jobId, company, initialDossier }: CompanyResea
             <h2 className="text-base font-semibold text-text-primary">Company Research</h2>
             {hasDossier && (
               <p className="mt-0.5 text-xs text-text-muted">
-                <time dateTime={dossier.researchedAt}>{researchedLabel(dossier.researchedAt)}</time>
+                <time dateTime={dossier.researchedAt}>{researchedLabel(dossier.researchedAt, hydrated)}</time>
                 {" · "}
                 {pagesRead === 0
                   ? "written from the job posting"

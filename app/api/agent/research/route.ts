@@ -39,11 +39,49 @@ const UNAVAILABLE_ERROR = "Company research is unavailable right now.";
 const RATE_LIMIT_ERROR = "You have used today's company research allowance.";
 const RESEARCH_ERROR = "Company research failed. Please try again.";
 const SERVICE_ERROR = "Could not complete company research. Please try again.";
+const IN_PROGRESS_ERROR = "Research is already running for this job.";
+
+/**
+ * How old a `research_started_at` claim must be before another request may
+ * take it over. A run cannot outlive `maxDuration`, so a claim older than that
+ * belongs to a function the platform killed before its `finally` ran; the
+ * extra minute covers clock skew between this server and the database.
+ */
+const LOCK_STALE_MS = (maxDuration + 60) * 1000;
 
 const bodySchema = z.object({ jobId: z.string() });
 
-function fail(error: string): NextResponse {
-  return NextResponse.json<ResearchActionResult>({ success: false, error });
+function fail(error: string, status = 200): NextResponse {
+  return NextResponse.json<ResearchActionResult>({ success: false, error }, { status });
+}
+
+type InsforgeServerClient = Awaited<ReturnType<typeof createInsforgeServer>>;
+
+/**
+ * Releases this request's claim on the job. Matched on the claim's own time,
+ * so a request whose claim went stale and was taken over can never clear the
+ * newer one. Never throws: a release that fails only leaves the claim to go
+ * stale, which blocks this one job for `LOCK_STALE_MS` and nothing else.
+ */
+async function releaseResearchLock(
+  insforge: InsforgeServerClient,
+  userId: string,
+  jobId: string,
+  claimedAt: string,
+): Promise<void> {
+  try {
+    const { error } = await insforge.database
+      .from("jobs")
+      .update({ research_started_at: null })
+      .eq("id", jobId)
+      .eq("user_id", userId)
+      .eq("research_started_at", claimedAt);
+    if (error) {
+      console.error("[api/agent/research] could not release the research lock", error);
+    }
+  } catch (error) {
+    console.error("[api/agent/research] could not release the research lock", error);
+  }
 }
 
 /** Longest the post-response flush may hold the function open. */
@@ -185,38 +223,99 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    // Charged as the run starts: the browser session and the browsing calls
-    // cost money whether or not a dossier comes out of them. Reserved rather
-    // than recorded, so requests fired together cannot all slip under the
-    // limit — see `reserveAiCall`.
-    const reservation = await reserveAiCall(insforge, userId, AI_ROUTE.agentResearch);
-    if (!reservation.allowed) {
-      return fail(
-        `${RATE_LIMIT_ERROR} Please try again ${retryAfterPhrase(reservation.retryAfterSeconds)}.`,
-      );
+    // One run per job at a time. Without it, two tabs (or a double POST) on the
+    // same job each opened a billed browser session, each took an allowance
+    // unit, both fired `company_researched`, and the later save silently won.
+    // Claimed before the allowance is reserved, so the loser is not charged.
+    // A conditional UPDATE is atomic in Postgres: of two requests racing here,
+    // exactly one gets its row back.
+    //
+    // Two UPDATEs (free, then stale) rather than one with `.or()`: InsForge's
+    // records API rejects ANY `or=` filter on a PATCH with 42703 "column …
+    // does not exist", even for columns that have always existed (measured
+    // 2026-12-07; GET with the same filter works). Splitting keeps the claim
+    // atomic: each statement only matches a free or a stale lock, so after one
+    // request claims, the other's second statement sees a fresh lock.
+    const claimedAt = new Date().toISOString();
+    const staleBefore = new Date(Date.now() - LOCK_STALE_MS).toISOString();
+    const claimWhere = (condition: "free" | "stale") => {
+      const query = insforge.database
+        .from("jobs")
+        .update({ research_started_at: claimedAt })
+        .eq("id", jobId)
+        .eq("user_id", userId);
+      return (
+        condition === "free"
+          ? query.is("research_started_at", null)
+          : query.lt("research_started_at", staleBefore)
+      ).select("id");
+    };
+    let { data: claimedRows, error: claimError } = await claimWhere("free");
+    if (!claimError && Array.isArray(claimedRows) && claimedRows.length === 0) {
+      ({ data: claimedRows, error: claimError } = await claimWhere("stale"));
     }
 
-    const dossier = await researchCompany({ job, profile, startedAt, browserbaseApiKey });
-    if (dossier === null) {
-      return fail(RESEARCH_ERROR);
-    }
-
-    const { error: saveError } = await insforge.database
-      .from("jobs")
-      .update({ company_research: dossier })
-      .eq("id", jobId)
-      .eq("user_id", userId);
-
-    if (saveError) {
-      // Not returned: the response must not show a dossier a reload would not.
-      console.error("[api/agent/research] could not save the dossier", saveError);
+    if (claimError) {
+      // The SDK error serialises as {} in the log; its fields do not.
+      console.error("[api/agent/research] could not claim the research lock", claimError.message, claimError.code ?? "");
       return fail(SERVICE_ERROR);
     }
+    if (!Array.isArray(claimedRows) || claimedRows.length === 0) {
+      // The job was read above, so no row back means another run holds it.
+      // (A job deleted in between lands here too; a retry reports not found.)
+      return fail(IN_PROGRESS_ERROR, 409);
+    }
 
-    recordResearched(userId, jobId, job.company);
-    revalidatePath(`/find-jobs/${jobId}`);
+    try {
+      // Charged as the run starts: the browser session and the browsing calls
+      // cost money whether or not a dossier comes out of them. Reserved rather
+      // than recorded, so requests fired together cannot all slip under the
+      // limit — see `reserveAiCall`. Fails closed: this is the dearest route,
+      // so a usage store that cannot be written must not let runs through
+      // uncounted.
+      const reservation = await reserveAiCall(insforge, userId, AI_ROUTE.agentResearch, {
+        onStoreError: "deny",
+      });
+      if (!reservation.allowed) {
+        // A usage store that failed is not the user's allowance running out.
+        if (reservation.reason === "store_error") {
+          return fail(UNAVAILABLE_ERROR);
+        }
+        return fail(
+          `${RATE_LIMIT_ERROR} Please try again ${retryAfterPhrase(reservation.retryAfterSeconds)}.`,
+        );
+      }
 
-    return NextResponse.json<ResearchActionResult>({ success: true, dossier });
+      const dossier = await researchCompany({ job, profile, startedAt, browserbaseApiKey });
+      if (dossier === null) {
+        return fail(RESEARCH_ERROR);
+      }
+
+      const { data: savedRows, error: saveError } = await insforge.database
+        .from("jobs")
+        .update({ company_research: dossier })
+        .eq("id", jobId)
+        .eq("user_id", userId)
+        .select("id");
+
+      if (saveError) {
+        // Not returned: the response must not show a dossier a reload would not.
+        console.error("[api/agent/research] could not save the dossier", saveError);
+        return fail(SERVICE_ERROR);
+      }
+      if (!Array.isArray(savedRows) || savedRows.length === 0) {
+        // The job was deleted while the run was in flight: nothing was saved,
+        // so nothing is shown and `company_researched` does not fire.
+        return fail(NOT_FOUND_ERROR);
+      }
+
+      recordResearched(userId, jobId, job.company);
+      revalidatePath(`/find-jobs/${jobId}`);
+
+      return NextResponse.json<ResearchActionResult>({ success: true, dossier });
+    } finally {
+      await releaseResearchLock(insforge, userId, jobId, claimedAt);
+    }
   } catch (error) {
     console.error("[api/agent/research] unexpected", error);
     return fail(SERVICE_ERROR);

@@ -81,8 +81,13 @@ export async function proxy(request: NextRequest) {
   );
 
   if (isProtectedRoute && !accessToken) {
-    const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = '/login';
+    // Keep where the user was going; /login hands it to the OAuth action,
+    // and lib/auth-flow.ts safeReturnPath re-validates it at the callback.
+    const redirectUrl = new URL('/login', request.nextUrl.origin);
+    redirectUrl.searchParams.set(
+      'next',
+      request.nextUrl.pathname + request.nextUrl.search,
+    );
     return NextResponse.redirect(redirectUrl);
   }
 
@@ -96,6 +101,12 @@ export const config = {
      * - _next/static (static files)
      * - _next/image (image optimization files)
      * - favicon.ico, sitemap.xml, robots.txt (metadata files)
+     * - ingest (the PostHog proxy) and images / static image files
+     *
+     * Those are excluded because a refresh there buys nothing and races: a
+     * PostHog beacon landing beside a page navigation inside the refresh
+     * window made two requests refresh with the same refresh token at once,
+     * and a single-use token would sign the user out on whichever lost.
      *
      * API routes ARE matched, for the session refresh only (none is in
      * PROTECTED_PREFIXES, so none is redirected). They call InsForge with the
@@ -103,6 +114,6 @@ export const config = {
      * refreshed it on that path: a user idle on a page past the token's
      * lifetime got 401s from every AI route.
      */
-    '/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt).*)',
+    '/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|ingest|images/|.*\.(?:png|jpg|jpeg|svg|ico|webp)$).*)',
   ],
 };

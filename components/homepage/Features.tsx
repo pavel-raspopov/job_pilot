@@ -10,7 +10,7 @@ const manageFeatures: FeatureItem[] = [
   {
     title: "Find jobs that actually fit",
     description:
-      "Search by title and location or paste a job link. Get matched roles you can quickly scan.",
+      "Search by title and location. Every role comes back scored against your profile, so you can scan the list in seconds.",
     active: true,
   },
   {
@@ -21,7 +21,7 @@ const manageFeatures: FeatureItem[] = [
   {
     title: "Keep track of every application",
     description:
-      "Keep a clear view of every job you've found, tailored. Your activity and progress all stay in one simple place.",
+      "Keep a clear view of every job you've found and every company you've researched. Your activity and progress stay in one simple place.",
   },
 ];
 
@@ -93,7 +93,7 @@ export function Features() {
         <div className="max-w-[1440px] mx-auto px-8 grid grid-cols-1 lg:grid-cols-2 gap-16 items-center">
           <div className="order-2 lg:order-1 flex justify-center lg:justify-start">
             <Image
-              src="/images/agnet-log.png"
+              src="/images/agent-log.png"
               alt="JobPilot agent log showing automated job search activity"
               width={560}
               height={320}

@@ -19,7 +19,10 @@
   /* Text */
   --color-text-primary: #101828;
   --color-text-secondary: #6a7282;
-  --color-text-muted: #99a1af;
+  /* Was #99a1af (2.4:1 on the page background). WCAG AA small text needs
+     4.5:1, and the lightest grey that clears it on #f6f7fb is the secondary
+     value itself — so muted text now leans on size and weight, not lightness. */
+  --color-text-muted: #6a7282;
   --color-text-dark: #364153;
   --color-text-darker: #36394a;
   --color-text-darkest: #111827;
@@ -57,7 +60,9 @@
   --color-warning-foreground: #ffffff;
 
   /* Error — red */
-  --color-error: #ef4444;
+  /* Was #ef4444 (3.5:1). #dc2626 clears AA for small error text on white and
+     on the page background, and for white text on an error fill. */
+  --color-error: #dc2626;
   --color-error-foreground: #ffffff;
 
   /* LinkedIn brand */

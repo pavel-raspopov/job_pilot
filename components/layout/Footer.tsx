@@ -23,16 +23,16 @@ export function Footer() {
             Dashboard
           </Link>
           <Link
-            href="#"
+            href="/find-jobs"
             className="text-sm text-text-secondary hover:text-text-primary transition-colors"
           >
-            Privacy Policy
+            Find Jobs
           </Link>
           <Link
-            href="#"
+            href="/profile"
             className="text-sm text-text-secondary hover:text-text-primary transition-colors"
           >
-            Terms &amp; Condition
+            Profile
           </Link>
         </div>
       </div>

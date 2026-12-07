@@ -53,7 +53,7 @@ className="bg-purple-500 text-gray-600"
   /* Text */
   --color-text-primary: #101828;
   --color-text-secondary: #6a7282;
-  --color-text-muted: #99a1af;
+  --color-text-muted: #6a7282;
   --color-text-dark: #364153;
   --color-text-darker: #36394a;
   --color-text-darkest: #111827;
@@ -91,7 +91,7 @@ className="bg-purple-500 text-gray-600"
   --color-warning-foreground: #ffffff;
 
   /* Error — red */
-  --color-error: #ef4444;
+  --color-error: #dc2626;
   --color-error-foreground: #ffffff;
 
   /* LinkedIn brand */
@@ -142,7 +142,7 @@ Tailwind v4 generates utility classes automatically from every `--color-*` token
 | ---------------------- | ------------------------------- |
 | Headings, primary text | `text-text-primary` (#101828)   |
 | Secondary text, labels | `text-text-secondary` (#6A7282) |
-| Placeholder, muted     | `text-text-muted` (#99A1AF)     |
+| Placeholder, muted     | `text-text-muted` (#6A7282)     |
 | Dark labels            | `text-text-dark` (#364153)      |
 
 ### Accent (Primary Purple)
@@ -344,6 +344,8 @@ size: 36x36px
 ## Invariants
 
 - Never use hex values directly in components — always use CSS variables via Tailwind tokens
+  - One exception: the four official colours inside the Google "G" logo on the sign-in button (`app/(auth)/login/page.tsx`). They are third-party brand artwork, not part of the palette, and Google's guidelines forbid recolouring the mark.
+- Text tokens meet WCAG AA (4.5:1) on `surface` and `background`. `text-muted` and `error` were darkened on 2026-12-07 to clear it; do not lighten them back.
 - Font is Inter — always import via next/font/google, never use a fallback system font
 - Never use raw Tailwind color classes like `bg-purple-500` or `text-gray-600` — use project tokens only
 - `--accent` (#7C5CFC) is the only purple — never use Tailwind's built-in purple scale

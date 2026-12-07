@@ -45,6 +45,10 @@ export function computeDashboardStats(
       if (isThen) scoresThen.push(row.match_score);
     }
 
+    // Researched by the shared test (`researchedAtOf`), the one the chart and
+    // Recent Activity use. The card counts distinct companies (spec), so a
+    // researched job saved with no company adds no name here, while the chart
+    // and the activity list, which count jobs, still include it.
     if (row.researched_at !== null && row.company !== null) {
       const name = row.company.trim().toLowerCase();
       if (name !== "") companies.add(name);

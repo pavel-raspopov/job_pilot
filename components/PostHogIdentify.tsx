@@ -5,13 +5,16 @@ import posthog from 'posthog-js';
 
 interface PostHogIdentifyProps {
   userId: string;
-  email?: string | null;
 }
 
-export function PostHogIdentify({ userId, email }: PostHogIdentifyProps) {
+/**
+ * Identify by user id only (build plan §03). No email or other personal
+ * properties go to PostHog: the id is enough to join events to a person.
+ */
+export function PostHogIdentify({ userId }: PostHogIdentifyProps) {
   useEffect(() => {
-    posthog.identify(userId, { email: email ?? undefined });
-  }, [userId, email]);
+    posthog.identify(userId);
+  }, [userId]);
 
   return null;
 }

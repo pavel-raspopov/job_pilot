@@ -494,7 +494,16 @@ export function JobsTable({
                     <td className={TD_CLASS}>
                       <MatchScoreCell job={job} />
                     </td>
-                    <td className={TD_CLASS}>{job.salary}</td>
+                    <td className={TD_CLASS}>
+                      {job.salary ?? (
+                        // Same convention as the details page: a dash, not a
+                        // blank cell that reads as a rendering fault.
+                        <>
+                          <span aria-hidden="true">&mdash;</span>
+                          <span className="sr-only">Not provided</span>
+                        </>
+                      )}
+                    </td>
                     <td className={TD_CLASS}>
                       <SourceBadge source={job.source} />
                     </td>

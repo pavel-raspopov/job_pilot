@@ -1,131 +1,125 @@
-# Memory — Feature 17 Analytics Charts (add-dashboard-charts)
+# Memory — Pre-portfolio hardening and GitHub release
 
 Last updated: 2026-12-07
 
 ## What was built
 
-**OpenSpec change `add-dashboard-charts`**, archived to
-`openspec/changes/archive/2026-12-07-add-dashboard-charts/` (design D1–D5). Its delta is
-synced into `openspec/specs/dashboard/spec.md`: "Stat cards" and "Analytics charts"
-modified, "Sample data is marked" removed.
+A whole-project adversarial review (five parallel reviewers, one per feature group) and
+fixes for everything it found. The full list, with reasons and verification, is the
+"Pre-portfolio hardening (2026-12-07)" entry in `context/progress-tracker.md`.
 
-- **New:**
-  - `lib/dashboard-jobs.ts`: `loadDashboardJobs` plus the `DashboardJobRow` type. This is
-    the paged jobs read, moved verbatim from `lib/dashboard-stats.ts`.
-  - `lib/dashboard-charts.ts`: the pure `computeDashboardCharts(rows, now)`.
-- **Modified:**
-  - `lib/dashboard-stats.ts`: keeps only `computeDashboardStats`; `loadDashboardStats` is
-    gone.
-  - `app/(app)/dashboard/page.tsx`: one jobs read. `summariseJobs` takes one `Date.now()`
-    and computes the stats and the charts.
-  - `components/dashboard/AnalyticsCharts.tsx`: range subtitles, a `null` "Chart
-    unavailable" state, the unscored footnote, a thinned 30-day axis, and `h-full` cards.
-  - `types/index.ts`: `DashboardCharts`.
-- **Deleted:** `lib/dashboard-mock.ts`. No sample data is left anywhere.
-- **Docs:**
-  - `context/progress-tracker.md`: Feature 17 and Phase 5 complete, with a decision entry
-    and the review;
-  - `context/ui-registry.md`: the Chart card, Chart styling and Dashboard Page entries,
-    with the Sample-data caption marked retired;
-  - `context/architecture.md`: the lib tree and the Analytics row;
-  - `context/code-standards.md`: the claim that PostHog events power the charts is
-    corrected.
+- **New files:**
+  - `lib/auth-flow.ts`: PKCE and return-path cookies, `safeReturnPath`, and the fixed
+    `LOGIN_ERRORS` codes.
+  - `db/migrations/006_harden_pre_portfolio.sql`.
+  - `.env.example`, `LICENSE` (MIT), and `docs/demo.gif`, the README walkthrough.
+- **Auth:**
+  - `actions/auth.ts` stores the PKCE verifier in an httpOnly cookie.
+  - `app/(auth)/callback/route.ts` refuses a callback that has no verifier.
+  - The login page reads error codes only.
+  - `proxy.ts` adds `next=` to the login redirect and no longer matches `/ingest`
+    or image requests.
+- **AI routes** (extract, generate, find):
+  - `reserveAiCall` is called before any paid work.
+  - Every model call gets a timeout derived from the route's deadline.
+  - `lib/ai-client.ts` validates `tool_calls`.
+  - `recordAiCall` is deleted.
+- **Research:**
+  - A per-job lock on `jobs.research_started_at`; a second run gets 409.
+  - The rate limit fails closed when the `ai_usage` store errors.
+  - The save checks that a row changed.
+  - The research card handles non-JSON responses.
+- **Profile:**
+  - `profile_completed` fires once per user, via `completion_tracked_at`.
+  - A failed profile read shows an error card instead of the form.
+  - try/finally around save and upload.
+  - Field-level aria errors, a remove-role button, and stricter validation.
+  - LinkedIn link canonicalisation in `lib/pdf-links.ts`.
+- **Dashboard:** a single "researched" predicate in `lib/dashboard-jobs.ts`, used by
+  stats, activity and charts.
+- **UI:**
+  - `NavbarNav` mobile menu and prefix-based active state.
+  - `getSessionUser()` in `lib/insforge-server.ts`, cached per request.
+  - PostHog identify sends the user id only.
+  - Tokens: `text-muted` is `#6a7282` and `error` is `#dc2626`, both to meet WCAG AA.
+  - Homepage: the fabricated testimonial is gone and the Terms/Privacy links are removed.
+- **Repo:**
+  - `README.md` rewritten.
+  - `posthog-setup-report.md` deleted; `skill-observations/` untracked and gitignored.
+  - `public/images/agnet-log.png` renamed to `agent-log.png`; `user-icon.png` deleted.
 
 ## Decisions made
 
-- **The charts read the `jobs` table, not PostHog** (the developer's decision). The server
-  token cannot query PostHog, and PostHog still holds events for the deduped rows.
-- **Five 20-point score bands, 0–19 … 80–100%.** 48 of the 63 scored jobs score below 50.
-  Unscored jobs are in no band, and a footnote says how many.
-- **The windows are rolling and end today:** Jobs Found covers 30 days and Research 7.
-- **Days are UTC.**
-- **One read and one clock** feed both the stat cards and the charts, so a failed read
-  fails both.
-- **Research is counted per job**, not per distinct company.
+- **Portfolio only, no production hosting** (the developer's decision). The README shows
+  the walkthrough GIF; there is no live-demo link.
+- **Companies Researched counts distinct companies**, per
+  `openspec/specs/dashboard/spec.md`. The chart and activity count per job.
+- **Production sign-in requires `NEXT_PUBLIC_APP_URL`.** Development falls back to the
+  `host` header.
+- **No OpenSpec change was written for the hardening.** The record is the tracker entry.
 
 ## Problems solved
 
-- **`react-hooks/purity` rejects `Date.now()` in a component body.** The clock is read in
-  the module-level `summariseJobs` helper instead.
-- **Jobs Found sits in an `xl:col-span-2` wrapper**, so it did not stretch beside the
-  taller Match Score card. `h-full` on the chart card fixed it.
-- **recharts 3 tick text:** `.recharts-xAxis .recharts-cartesian-axis-tick-value` matched
-  nothing. To measure tick labels, select `svg text` by content.
-- **Bar paths appear only after the entry animation.** In the hidden Browser pane, poll
-  until `.recharts-bar-rectangle path` exists before reading `fill`.
+- **Raw SQL DDL is not picked up by the InsForge API.** DDL run through `run-raw-sql`
+  does not reload the schema cache, and `NOTIFY pgrst` does not reach it.
+  - Apply schema changes through the migrations API: POST `/api/database/migrations`
+    with `{version, name, sql}`, or `insforge db migrations up`.
+  - 006 is recorded as `20261207000006`.
+  - A scratch script that calls the API with `INSFORGE_API_KEY` and
+    `INSFORGE_API_BASE_URL` works; both are in the shell environment.
+- **The InsForge records API rejects any `or=` filter on a PATCH** with 42703, even on
+  long-standing columns. Never use `.or()` on `.update()`; split it into separate
+  conditional updates.
+- **Read the dev server's real errors in `.next/dev/logs/next-development.log`.** SDK
+  errors serialise there as `{}`, so log `.message` and `.code` explicitly.
+- **The GIF:** frames are 800×499 JPEG screenshots from the Browser pane at a 1280×800
+  viewport. `gifenc` and `jpeg-js` live in the scratchpad, not the project.
 
 ## Current state
 
-- **All 17 build-plan features are done; no change is active.**
-- **Checks:** lint, build (`/dashboard` dynamic) and strict validate (7 specs) pass.
-- **Live:** every chart value equals a `run-raw-sql` count.
-- **Not verified live:** the unavailable, empty and all-unscored states. These were
-  harness only.
-- **Not committed:** all Feature 17 work, this `memory.md` included.
-- **Deferred Minor review findings, carried over:**
-  - `/profile` lists every field as missing when the profile read fails;
-  - links: `www.`/case variants count as two profiles; `?trk=` and `m.linkedin.com`
-    are rejected; a trailing escaped `)` is kept;
-  - extract downloads the PDF before the rate-limit check;
-  - a string provider error code goes into the error message unchanged;
-  - a generation that runs out of tokens logs only "no tool call";
-  - uncommented casts in `lib/ai-client.ts`.
+- **Checks:** lint, `tsc` and build pass.
+- **Verified live:** dashboard numbers equal SQL; the research lock returns 409 and
+  costs nothing; a forged callback lands on `expired`; `next=` survives sign-in;
+  the mobile menu works. The developer confirmed sign-in works.
+- **Not verified live:**
+  - parallel-burst rate limits and the deadline fallbacks (they would spend credit);
+  - profile save paths;
+  - the null-salary dash.
+- This work is committed and pushed to `main` in one commit.
 
 ## Next session starts with
 
-Commit Feature 17 if not done (one line, e.g.
-`feat(dashboard): draw the charts from the user's own jobs`, staging `memory.md`). The
-build plan has nothing left. Ask the developer what is next: the deferred Minors, the open
-questions below, or new scope (a new `/opsx-explore`).
+Nothing is pending in the build plan. Possible follow-ups:
+- upload Stagehand's extension and set `BROWSERBASE_EXTENSION_ID`;
+- a burst test of the rate limits on a throwaway account;
+- the open questions below.
 
 ## Open questions
 
-- **A timestamp with no zone offset** would be parsed in the server's local time by
-  `Date.parse`. Nothing stores one today.
-- **A researched job with no company** shows in activity but is not counted in Companies
-  Researched (Feature 15). Should the two cards agree?
-- **A dossier with `researchedAt` that `parseCompanyDossier` rejects** would be counted on
-  the dashboard but show as unresearched on the job page. No code writes one.
-- **`ECONNRESET` (uncaughtException) in the dev log** appears only when a page is torn
-  down mid-request. The guess is the PostHog `/ingest` proxy.
-- **Generation with no key has no rate limit.**
-- **Does 3.7-flash fit three roles in 3072 tokens?**
-- **InsForge is winding down.** Auth, the database and storage still depend on it.
-- **Carried over:**
-  - refresh-token rotation;
-  - leftover Stagehand extensions;
-  - the load-failed research card has never rendered;
-  - another user's job is untested live;
-  - `ai_usage` retention is unhandled;
-  - only four markets and Adzuna's first page are searched.
+- Browserbase capacity errors are indistinguishable from other launch failures, because
+  Stagehand rethrows a generic error. The card says the website could not be read.
+- A refilled score (`fillMissingScores`) does not re-emit `job_found`.
+- Last-writer-wins across two profile tabs.
+- InsForge is winding down. Auth, the database and storage depend on it.
+- Only four markets and Adzuna's first results page are searched.
 
 ## Testing notes
 
-- **Sign in first.** Signing in is the developer's job; never automate it. Never click
-  Save Profile, and never edit the developer's saved profile; stage states in a harness.
-- **Another session's dev server may already be on :3000** from this folder. Open it with
-  `preview_start` `url: http://localhost:3000/dashboard`; it is already signed in, and it
-  hot-reloads this folder's edits. Its logs are not readable from here.
-- **Scratchpad jiti harness** (re-create it if the scratchpad was cleared):
-  - aliases: `@` → repo; `react-dom/server` → `<repo>/node_modules/react-dom/server.node.js`
-    by path; `@/lib/insforge-server` → a fake module reading `globalThis.__fake`;
-  - `jsx: true`, `moduleCache: false`, and `globalThis.React = await jiti.import("react")`;
-  - Next's dynamic-usage signal: `DynamicServerError` from
-    `next/dist/client/components/hooks-server-context.js`;
-  - copy the runner into the repo root as `.h-run.mjs` to run it, then delete it;
-  - pass Windows paths (`C:\…`) to node, not `/c/…` or `/tmp`.
-  - Fake SDK chains are easiest as a `Proxy` whose `then` resolves per table and select.
-- **Mutation-check harnesses:** write a broken `.mut-<file>` copy beside the original, run
-  the suite against it, expect a failure, and delete it. Survivors that only write array
-  properties or are caught by a later guard are equivalent mutants; record them as such.
-- **Timezone tests:** run the suite under `TZ=UTC`, `Europe/Minsk`, `Pacific/Auckland` and
-  `America/Los_Angeles`. The Browser pane's browser runs at UTC+3.
-- **Browser pane:** read styles and text with `javascript_tool`. Wait with a
-  `MessageChannel` loop, since timers are throttled. Reset any emulated viewport with
-  preset `desktop`.
-- **Next 16's build prints no per-route sizes.**
-- **Line endings:** `context/`, `AGENTS.md`, `DESIGN.md`, `.impeccable/design.json`,
-  `types/index.ts` and the dashboard page are CRLF. Edit them with a node script that
-  keeps the EOL. `openspec/`, `memory.md`, `lib/dashboard-*.ts` and `AnalyticsCharts.tsx`
-  are LF.
-- Never print `.env.local` values. Never commit `backups/` or `.insforge/`.
+- **Sign-in:** never automate it. Never save or edit the developer's live profile.
+- **Dev server:**
+  - Another session's server may already be on :3000 from this folder.
+  - Open it with `preview_start` `url: http://localhost:3000/…`; it hot-reloads this
+    folder.
+  - Its log is `.next/dev/logs/next-development.log`.
+- **To test the research lock for free:** set `research_started_at = now()` by SQL,
+  POST, and expect 409; then clear the lock.
+  - A lock older than 180 s counts as stale, and the route claims it and **runs a
+    billed research**.
+- **Browser pane:**
+  - Timers are throttled; wait with a `MessageChannel` loop.
+  - Remove `nextjs-portal` before taking screenshots.
+  - Reset any emulated viewport with preset `desktop`.
+- **Line endings:** `core.autocrlf=true`. Edit through a node script that keeps each
+  file's EOL; git normalises the rest.
+- **Secrets:** never print `.env.local` values. Never commit `backups/`, `.insforge/`
+  or `assets/`.

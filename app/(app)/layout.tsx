@@ -1,6 +1,6 @@
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
-import { createInsforgeServer } from "@/lib/insforge-server";
+import { getSessionUser } from "@/lib/insforge-server";
 import { PostHogIdentify } from "@/components/PostHogIdentify";
 
 /**
@@ -13,13 +13,11 @@ export default async function AppLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const insforge = await createInsforgeServer();
-  const { data } = await insforge.auth.getCurrentUser();
-  const user = data?.user;
+  const user = await getSessionUser();
 
   return (
     <div className="flex flex-col min-h-screen">
-      {user && <PostHogIdentify userId={user.id} email={user.email} />}
+      {user && <PostHogIdentify userId={user.id} />}
       <Navbar />
       <main className="flex-grow">{children}</main>
       <Footer />

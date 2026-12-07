@@ -1,5 +1,6 @@
 import { createServerClient } from '@insforge/sdk/ssr';
 import { cookies } from 'next/headers';
+import { cache } from 'react';
 import { env } from '@/lib/env';
 
 /**
@@ -26,3 +27,17 @@ export async function createInsforgeServer() {
     cookies: cookieStore,
   });
 }
+
+/**
+ * The signed-in user for this request, or null — one InsForge round trip per
+ * request however many server components ask. The app layout, the Navbar and
+ * both homepage CTAs each used to call `getCurrentUser()` themselves.
+ *
+ * For display decisions only: pages and routes that gate data on the user
+ * still check `error` from their own call.
+ */
+export const getSessionUser = cache(async () => {
+  const insforge = await createInsforgeServer();
+  const { data } = await insforge.auth.getCurrentUser();
+  return data?.user ?? null;
+});

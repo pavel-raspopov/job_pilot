@@ -100,12 +100,21 @@ const MATCHING_MAX_TOKENS = 3072;
 const MAX_SCORING_ATTEMPTS = 2;
 
 /**
- * A first attempt slower than this is not retried. The empty reply the retry
- * exists for comes back fast (1.3s measured, against 4-9s for a full one), and
- * a slow attempt followed by a second call could run the route past its
- * `maxDuration` — losing the listings, which are only saved after scoring.
+ * Scoring never starts with less than this left before the caller's deadline.
+ * A full reply measured 4-9s; a call the deadline would cut off is billed for
+ * nothing, and the jobs save unscored either way.
  */
-const RETRY_WINDOW_MS = 20_000;
+const MIN_ATTEMPT_MS = 5_000;
+
+/**
+ * The retry starts only with this much left. Each attempt's timeout is what
+ * remains before the deadline, never a fresh 120s window: a slow first attempt
+ * followed by a full-length second call would run the route past its
+ * `maxDuration`, and the platform kill loses the listings, which are only
+ * saved after scoring. The empty reply the retry exists for comes back fast
+ * (1.3s measured), so this rarely bites.
+ */
+const RETRY_MIN_MS = 15_000;
 
 /** Keeps output bounded and the eventual detail view readable. */
 const MAX_SKILLS_PER_LIST = 6;
@@ -490,8 +499,6 @@ function describeEntry(entry: unknown): Record<string, unknown> {
   };
 }
 
-type AiClient = Awaited<ReturnType<typeof createAiClient>>;
-
 /** What one model call produced, before placement. */
 type ScoringReply = {
   /** Validated entries from every `record_matches` call, in order. */
@@ -511,13 +518,18 @@ type ScoringReply = {
  * answering with two `record_matches` calls, the first of them
  * `{"matches":[]}` — read alone, that empty first call looks like a complete,
  * valid answer, and every listing saves unscored.
+ *
+ * The client is built per call because its timeout is: each attempt gets only
+ * what is left before the deadline. A missing key throws from
+ * `createAiClient`, inside the `try`, and the batch saves unscored.
  */
 async function requestScores(
-  aiClient: AiClient,
+  timeoutMs: number,
   content: string,
   tool: ReturnType<typeof buildMatchingTool>,
 ): Promise<ScoringReply | null> {
   try {
+    const aiClient = await createAiClient(timeoutMs);
     const completion = await aiClient.ai.chat.completions.create({
       model: MATCHING_MODEL,
       messages: [{ role: "user", content }],
@@ -529,10 +541,18 @@ async function requestScores(
       toolChoice: "required",
     });
 
-    const toolCalls: unknown = completion?.choices?.[0]?.message?.tool_calls;
+    const choice = completion?.choices?.[0];
+    const toolCalls: unknown = choice?.message?.tool_calls;
     if (!Array.isArray(toolCalls) || toolCalls.length === 0) {
-      console.error("[agent/matcher] no tool call in completion");
+      console.error("[agent/matcher] no tool call in completion", {
+        finishReason: choice?.finish_reason ?? null,
+      });
       return null;
+    }
+    if (choice?.finish_reason === "length") {
+      // Hit MATCHING_MAX_TOKENS: the last call's JSON is likely cut off. Logged
+      // so a cap that has become too tight shows up as such, not as noise.
+      console.error("[agent/matcher] reply stopped at the token cap");
     }
 
     const entries: RawMatchEntry[] = [];
@@ -594,22 +614,19 @@ async function requestScores(
  * nothing usable for that job. Never throws, and never discards the whole batch
  * for one bad entry — a job that fails to score is still worth saving, and the
  * caller writes null match fields for it.
+ *
+ * `deadlineMs` is the epoch time by which every scoring call must have ended,
+ * leaving the caller its own time to save. No attempt starts without
+ * `MIN_ATTEMPT_MS` left, and no retry without `RETRY_MIN_MS`.
  */
 export async function scoreJobs(
   profile: Profile,
   jobs: AdzunaJob[],
+  deadlineMs: number,
 ): Promise<(ScoredMatch | null)[]> {
   let results = new Array<ScoredMatch | null>(jobs.length).fill(null);
 
   if (jobs.length === 0) {
-    return results;
-  }
-
-  let aiClient: AiClient;
-  try {
-    aiClient = await createAiClient();
-  } catch (error) {
-    console.error("[agent/matcher] scoring failed", error);
     return results;
   }
 
@@ -620,9 +637,17 @@ export async function scoreJobs(
 
   let attempts = 0;
   while (attempts < MAX_SCORING_ATTEMPTS) {
+    const left = deadlineMs - Date.now();
+    const minimum = attempts === 0 ? MIN_ATTEMPT_MS : RETRY_MIN_MS;
+    if (left < minimum) {
+      console.error("[agent/matcher] too little time left to score", {
+        attempt: attempts + 1,
+        leftMs: left,
+      });
+      break;
+    }
     attempts += 1;
-    const startedAt = Date.now();
-    const reply = await requestScores(aiClient, content, tool);
+    const reply = await requestScores(left, content, tool);
 
     if (reply !== null) {
       const placement = mapScoredMatches(reply.entries, jobs.length);
@@ -657,8 +682,7 @@ export async function scoreJobs(
       }
     }
 
-    const complete = results.every((match) => match !== null);
-    if (complete || Date.now() - startedAt > RETRY_WINDOW_MS) {
+    if (results.every((match) => match !== null)) {
       break;
     }
   }

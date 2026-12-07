@@ -43,8 +43,10 @@ type StructuredContent = Extract<GenerateResponse, { outputFormat: "json_schema"
 
 /**
  * flash-lite, as measured: extraction is reading a page against a schema, not
- * judgement, and at ~11k input tokens a homepage the price difference to flash
- * is three-fold. The synthesis call, where judgement matters, uses flash.
+ * judgement, and at ~11k input tokens a homepage the price difference to
+ * gemini-2.5-flash was three-fold. Synthesis has its own model
+ * (`SYNTHESIS_MODEL` in `agent/research.ts`): it used gemini-2.5-flash until
+ * OpenRouter retired it on 2026-12-07, and now uses gemini-3.5-flash-lite.
  */
 const BROWSING_MODEL = "google/gemini-2.5-flash-lite";
 const BROWSING_MAX_TOKENS = 2048;
@@ -265,14 +267,30 @@ export type OpenBrowser = {
  * 60): if the serverless function is killed mid-run, `close()` never runs, and
  * Browserbase ends the session by itself instead of billing it until the
  * project default.
+ *
+ * The Stagehand extension. Given no extension id, Stagehand 4.2 uploads its own
+ * extension archive to the Browserbase project on EVERY launch (~5 s of the
+ * open step) and deletes it only in `close()`. A function killed mid-run, or a
+ * close that overruns the caller's bound, leaves that upload behind in the
+ * project for good; `api_timeout` ends the session but nothing ends the
+ * extension. Stagehand skips the upload — and the delete — when the session is
+ * created with an `extensionId` (`createSession` in its `dist/index.mjs`), so
+ * an optional `BROWSERBASE_EXTENSION_ID` names one extension uploaded once and
+ * reused by every run. It must be the archive of the pinned Stagehand version
+ * (`node_modules/@browserbasehq/stagehand/dist/assets/stagehand-extension.zip`)
+ * and be re-uploaded when Stagehand is upgraded. Unset, the per-launch upload
+ * and its orphan risk remain; optional and read here, like other integrations
+ * that degrade gracefully (`lib/env.ts`).
  */
 export async function openBrowser(
   aiClient: GatewayClient,
   options: { apiKey: string; apiTimeoutSeconds: number; stats?: BridgeStats; retryUntil?: number },
 ): Promise<OpenBrowser> {
+  const extensionId = process.env.BROWSERBASE_EXTENSION_ID?.trim() || undefined;
   const browser = await browserbase.launch({
     apiKey: options.apiKey,
     api_timeout: options.apiTimeoutSeconds,
+    ...(extensionId === undefined ? {} : { extensionId }),
   });
 
   let stagehand: Stagehand | undefined;

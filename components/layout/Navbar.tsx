@@ -1,13 +1,11 @@
 import Image from "next/image";
 import Link from "next/link";
-import { createInsforgeServer } from "@/lib/insforge-server";
+import { getSessionUser } from "@/lib/insforge-server";
 import { NavbarNav } from "@/components/layout/NavbarNav";
 import { LogoutButton } from "@/components/layout/LogoutButton";
 
 export async function Navbar() {
-  const insforge = await createInsforgeServer();
-  const { data } = await insforge.auth.getCurrentUser();
-  const isAuthed = Boolean(data?.user);
+  const isAuthed = Boolean(await getSessionUser());
 
   return (
     <header className="sticky top-0 z-50 w-full h-16 bg-surface border-b border-border">

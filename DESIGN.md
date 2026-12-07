@@ -12,7 +12,7 @@ colors:
   border-muted: "#dfe1e7"
   text-primary: "#101828"
   text-secondary: "#6a7282"
-  text-muted: "#99a1af"
+  text-muted: "#6a7282"
   text-dark: "#364153"
   text-darker: "#36394a"
   text-darkest: "#111827"
@@ -40,7 +40,7 @@ colors:
   info-muted: "#94a2c5"
   warning: "#ff8904"
   warning-foreground: "#ffffff"
-  error: "#ef4444"
+  error: "#dc2626"
   error-foreground: "#ffffff"
   linkedin: "#0a66c2"
   linkedin-light: "#dce6f1"
@@ -176,7 +176,7 @@ A quiet neutral field with one purple voice and a small set of factual status hu
 - **Hairline** (#E7EAF3): the default border on every card, input, and table row.
 - **Ink** (#101828): headings and primary text.
 - **Slate Voice** (#6A7282): secondary text, card labels, table headers.
-- **Faded Ink** (#99A1AF): placeholders, timestamps, empty-state copy.
+- **Faded Ink** (#6A7282): placeholders, timestamps, empty-state copy.
 - **Night Ink** (#131316): the dark CTA button surface ("Start for Free", GitHub OAuth) and dark overlays.
 
 ### Functional
@@ -184,7 +184,7 @@ A quiet neutral field with one purple voice and a small set of factual status hu
 - **Meadow** (#10B981) with its light washes (#D0FAE5, #ECFDF5) and deep text tones (#007A55, #009966): high match scores, matched-skill badges, positive trend badges, the score-distribution chart.
 - **Sky** (#61A8FF) with washes (#DBEAFE, #EFF6FF) and deep text (#155DFC): informational accents, activity chart bars.
 - **Amber Signal** (#FF8904): mid-range match scores only.
-- **Alert Red** (#EF4444): errors only.
+- **Alert Red** (#DC2626): errors only.
 - **LinkedIn Blue** (#0A66C2 on #DCE6F1): reserved exclusively for the LinkedIn source badge.
 
 ### Named Rules

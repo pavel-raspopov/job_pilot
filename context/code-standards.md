@@ -138,12 +138,21 @@ read in one place.
 Three things are **mandatory**, and each of them has already cost this project a
 real bug or a real risk:
 
-1. **`export const maxDuration`**, at least `AI_TIMEOUT_MS` (`lib/ai-client.ts`).
-   Without it the route inherits the platform default (10s on Vercel Hobby) and
-   dies in production while passing every local test, because dev has no limit.
-2. **A rate-limit check.** Add a key to `AI_ROUTE` and a limit to `LIMITS` in
-   `lib/ai-rate-limit.ts`, then call `checkAiRateLimit` before the first model
-   call and `recordAiCall` immediately before it. Place the check *after* the
+1. **`export const maxDuration`, and a deadline inside it.** Without
+   `maxDuration` the route inherits the platform default (10s on Vercel Hobby)
+   and dies in production while passing every local test, because dev has no
+   limit. And `maxDuration` alone is not enough when the route does more than
+   one slow thing: take `Date.now()` at handler start and give every model call
+   `createAiClient(remaining time minus the work still to do)`, never a fresh
+   `AI_TIMEOUT_MS`. Two sequential 120s calls under `maxDuration = 120` get the
+   function killed mid-run — no JSON error, no fallback, no cleanup.
+2. **A reserved rate limit.** Add a key to `AI_ROUTE` and a limit to `LIMITS` in
+   `lib/ai-rate-limit.ts`, then call `checkAiRateLimit` and `reserveAiCall`
+   before the first paid step (model, Adzuna, storage download, browser).
+   `reserveAiCall` inserts first and counts after, so parallel requests cannot
+   all read a count under the cap; check-then-record let 50 parallel requests
+   through a limit of 10. Pass `{ onStoreError: "deny" }` where an unmetered
+   run is too expensive to allow (research). Place the check *after* the
    free failure cases — a user with no resume should get "upload a resume", not
    "too many requests". Client-side `useRef` guards stop a double click; they do
    not stop a `for` loop against the endpoint, and every call is billed.

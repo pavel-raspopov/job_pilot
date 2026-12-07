@@ -81,7 +81,7 @@ line-height: 20px
 ```
 font-size: 12px
 font-weight: 400
-color: #99A1AF
+color: #6A7282
 line-height: 16px
 ```
 
@@ -137,7 +137,7 @@ border-radius: 8px
 padding: 8px 12px
 font-size: 14px
 color: #101828
-placeholder color: #99A1AF
+placeholder color: #6A7282
 focus: ring-1 ring-accent border-accent
 ```
 
@@ -167,7 +167,7 @@ Fill color by score (aligned with the High Match filter boundary of 70 in build-
 
 - 70-100%: `#10B981` (`text-success` / green) — High Match territory
 - 50-69%: `#FF8904` (`text-warning` / orange)
-- Below 50%: `#99A1AF` (`text-text-muted` / gray)
+- Below 50%: `#6A7282` (`text-text-muted` / gray)
 
 ---
 
@@ -175,7 +175,7 @@ Fill color by score (aligned with the High Match filter boundary of 70 in build-
 
 Every section that can be empty must have an empty state. Keep it minimal:
 
-- Short descriptive text in `color: #99A1AF`
+- Short descriptive text in `color: #6A7282`
 - Optional icon above text
 - CTA button if there's a logical next action
 

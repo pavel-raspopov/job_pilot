@@ -1,11 +1,9 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
-import { createInsforgeServer } from "@/lib/insforge-server";
+import { getSessionUser } from "@/lib/insforge-server";
 
 export async function CTAButtons() {
-  const insforge = await createInsforgeServer();
-  const { data } = await insforge.auth.getCurrentUser();
-  const user = data?.user;
+  const user = await getSessionUser();
 
   const targetRoute = user ? "/dashboard" : "/login";
 

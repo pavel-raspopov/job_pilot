@@ -32,6 +32,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 # Defensive: a dot-less mis-rename must never be committable.
 env.local
 env.*.local
@@ -77,3 +78,9 @@ assets/
 
 # Database backups (full dump: auth users, password hashes, personal data) - never commit
 backups/
+
+# InsForge CLI local state (project link, cached credentials)
+.insforge/
+
+# task-observer skill working log (local to each developer)
+skill-observations/

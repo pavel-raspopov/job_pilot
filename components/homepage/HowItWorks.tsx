@@ -1,34 +1,52 @@
-import Image from "next/image";
 import { CTAButtons } from "@/components/homepage/CTAButtons";
+
+const STEPS = [
+  {
+    title: "Build your profile",
+    description:
+      "Upload your resume and JobPilot fills in your profile for you. Review it, adjust anything, and generate a clean PDF resume from it.",
+  },
+  {
+    title: "Find and score jobs",
+    description:
+      "Search by title and location. Each listing is scored against your skills and experience, with what matches and what's missing.",
+  },
+  {
+    title: "Research before you apply",
+    description:
+      "One click sends an agent to read the company's own site and summarise what they do, their tech stack, where you stand out and what to ask in the interview.",
+  },
+];
 
 export function HowItWorks() {
   return (
     <>
       <section className="py-24 bg-surface">
-        <div className="max-w-3xl mx-auto px-8 text-center">
-          <p className="text-xs font-semibold tracking-widest text-accent uppercase mb-10">
-            Success Stories
+        <div className="max-w-[1440px] mx-auto px-8">
+          <p className="text-xs font-semibold tracking-widest text-accent uppercase mb-4 text-center">
+            How It Works
           </p>
-          <blockquote className="text-2xl md:text-3xl lg:text-[32px] font-medium text-text-black leading-snug mb-10">
-            &ldquo;I used to spend my evenings copy-pasting resumes. Now I open
-            my dashboard to see interviews waiting. It feels like cheating.
-            Had 3 offers on the table simultaneously.&rdquo;
-          </blockquote>
-          <div className="flex items-center justify-center gap-3">
-            <Image
-              src="/images/user-icon.png"
-              alt="Tom Wilson"
-              width={40}
-              height={40}
-              className="rounded-full"
-            />
-            <div className="text-left">
-              <p className="text-sm font-semibold text-text-primary">
-                Tom Wilson
-              </p>
-              <p className="text-sm text-text-secondary">Junior Developer</p>
-            </div>
-          </div>
+          <h2 className="text-3xl md:text-4xl font-bold text-text-black leading-tight mb-12 text-center">
+            Three steps from resume to shortlist
+          </h2>
+          <ol className="grid grid-cols-1 md:grid-cols-3 gap-8">
+            {STEPS.map((step, index) => (
+              <li
+                key={step.title}
+                className="rounded-2xl border border-border bg-background p-6"
+              >
+                <p className="text-sm font-semibold text-accent mb-3">
+                  Step {index + 1}
+                </p>
+                <h3 className="text-base font-semibold text-text-primary mb-2">
+                  {step.title}
+                </h3>
+                <p className="text-sm text-text-secondary leading-relaxed">
+                  {step.description}
+                </p>
+              </li>
+            ))}
+          </ol>
         </div>
       </section>
 

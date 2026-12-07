@@ -61,7 +61,10 @@ const MAX_PAGE = 10_000;
  * lone surrogate that the URL turns into U+FFFD.
  */
 export function normalizeQuery(value: string): string {
-  return Array.from(value.trim()).slice(0, MAX_QUERY_LENGTH).join("").trimEnd();
+  // Control characters first: Postgres rejects NUL in text, so `?q=%00` used
+  // to fail the list read and show "Could not load your jobs" — a retry that
+  // could never succeed. Nobody types one on purpose.
+  return Array.from(value.replace(/[\u0000-\u001f\u007f]/g, "").trim()).slice(0, MAX_QUERY_LENGTH).join("").trimEnd();
 }
 
 /** The unfiltered, unsorted-by-default, first-page view. */

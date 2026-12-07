@@ -30,9 +30,15 @@ const MAX_URI_ENTRIES = 500;
 /** Characters scanned for one URI string before it is abandoned. */
 const MAX_URI_LENGTH = 2_048;
 
+/**
+ * A LinkedIn profile URL. The optional subdomain is `www.`, the mobile `m.`, or
+ * a country site (`uk.`, `de.`); a query is tolerated because share links carry
+ * `?trk=…` / `?originalSubdomain=…` tracking.
+ */
 const LINKEDIN_PROFILE =
-  /^https?:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/in\/[^/?#\s]+\/?$/i;
-const GITHUB_PROFILE = /^https?:\/\/(?:www\.)?github\.com\/[A-Za-z0-9-]+\/?$/i;
+  /^https?:\/\/(?:[a-z]{1,3}\.)?linkedin\.com\/in\/[^/?#\s]+\/?(?:[?#]\S*)?$/i;
+const GITHUB_PROFILE =
+  /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9-]+)\/?(?:[?#]\S*)?$/i;
 
 function decodeLiteral(body: string): string {
   return body.replace(/\\([0-7]{1,3}|[\s\S])/g, (_, escaped: string) => {
@@ -144,9 +150,18 @@ export function linkUrisFromPdf(bytes: Uint8Array): string[] {
   return uris;
 }
 
+/**
+ * Drops trailing `)` the URL cannot balance. Generators that escape parentheses
+ * write the link as `(https://…/in/name\))`; the escape decodes to a real `)`
+ * that is not part of the address, and left on it turns one profile into two.
+ */
+function stripUnbalancedParens(url: string): string {
+  return url.includes("(") ? url : url.replace(/\)+$/, "");
+}
+
 /** Comparable form of a LinkedIn profile URL: its `/in/` slug, lower-cased. */
 function linkedInSlug(url: string): string | undefined {
-  const match = /linkedin\.com\/in\/([^/?#\s]+)/i.exec(url);
+  const match = /linkedin\.com\/in\/([^/?#\s]+)/i.exec(stripUnbalancedParens(url));
   if (!match) return undefined;
   try {
     return decodeURIComponent(match[1]).toLowerCase();
@@ -161,13 +176,35 @@ export function sameLinkedInProfile(a: string, b: string): boolean {
   return slugA !== undefined && slugA === linkedInSlug(b);
 }
 
-/** The one distinct URL matching `pattern`, or undefined when none or several. */
-function onlyMatch(uris: string[], pattern: RegExp): string | undefined {
-  const distinct = new Set(
-    uris
-      .filter((uri) => pattern.test(uri))
-      .map((uri) => uri.replace(/^http:/i, "https:").replace(/\/$/, "")),
-  );
+/**
+ * One form per profile, so `www.`, `m.`, a country site, `http:`, a tracking
+ * query, letter case and a trailing slash all read as the same link. Counted as
+ * distinct, two spellings of one profile made `profileLinksFromPdf` call the
+ * PDF ambiguous and return nothing.
+ */
+function canonicalLinkedIn(uri: string): string | undefined {
+  const cleaned = stripUnbalancedParens(uri);
+  if (!LINKEDIN_PROFILE.test(cleaned)) return undefined;
+  const slug = linkedInSlug(cleaned);
+  return slug ? `https://www.linkedin.com/in/${encodeURIComponent(slug)}` : undefined;
+}
+
+/** GitHub usernames are case-insensitive, so the case is folded as well. */
+function canonicalGitHub(uri: string): string | undefined {
+  const match = GITHUB_PROFILE.exec(stripUnbalancedParens(uri));
+  return match ? `https://github.com/${match[1].toLowerCase()}` : undefined;
+}
+
+/** The one distinct canonical URL, or undefined when none or several. */
+function onlyMatch(
+  uris: string[],
+  canonicalise: (uri: string) => string | undefined,
+): string | undefined {
+  const distinct = new Set<string>();
+  for (const uri of uris) {
+    const canonical = canonicalise(uri);
+    if (canonical) distinct.add(canonical);
+  }
   return distinct.size === 1 ? [...distinct][0] : undefined;
 }
 
@@ -183,8 +220,8 @@ export function profileLinksFromPdf(bytes: Uint8Array): {
 } {
   const uris = linkUrisFromPdf(bytes);
   const links: { linkedin_url?: string; github_url?: string } = {};
-  const linkedin = onlyMatch(uris, LINKEDIN_PROFILE);
-  const github = onlyMatch(uris, GITHUB_PROFILE);
+  const linkedin = onlyMatch(uris, canonicalLinkedIn);
+  const github = onlyMatch(uris, canonicalGitHub);
   if (linkedin) links.linkedin_url = linkedin;
   if (github) links.github_url = github;
   return links;

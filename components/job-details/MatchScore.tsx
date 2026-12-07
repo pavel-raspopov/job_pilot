@@ -82,8 +82,8 @@ export function MatchScore({ job }: { job: Job }) {
         </div>
         {unscored ? (
           <p className={MUTED_TEXT_CLASS}>
-            This job hasn&apos;t been scored yet. It will be scored the next time a search
-            finds it.
+            This job hasn&apos;t been scored yet. Scoring can fail when the AI service is
+            busy; a later search that returns this listing again will fill the score in.
           </p>
         ) : job.match_reason === null ? (
           <p className={MUTED_TEXT_CLASS}>No reasoning was recorded for this match.</p>

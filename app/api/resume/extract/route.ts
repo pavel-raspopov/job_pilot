@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   AI_ROUTE,
   checkAiRateLimit,
-  recordAiCall,
+  reserveAiCall,
   retryAfterPhrase,
 } from "@/lib/ai-rate-limit";
 import { createAiClient } from "@/lib/ai-client";
@@ -67,13 +67,30 @@ const MIN_PROBE_TEXT_CHARS = 20;
 const MAX_ROLES = 3;
 
 /**
- * Extraction measurably takes 20–40s. Without this the route inherits the
- * platform's serverless default (10s on Vercel Hobby, 15s on Pro) and is killed
- * in production even though local dev — which has no limit — passes every test.
- * Must stay >= AI_TIMEOUT_MS (lib/ai-client.ts) and within the hosting
- * plan's ceiling.
+ * Without this the route inherits the platform's serverless default (10s on
+ * Vercel Hobby, 15s on Pro) and is killed in production even though local dev
+ * — which has no limit — passes every test.
+ *
+ * Probe plus extraction measured ~2.5 s (see `EXTRACTION_MODEL`), so 120 s is
+ * not about the typical case: it is the ceiling a slow provider is allowed to
+ * use, shared by both calls through `MODEL_DEADLINE_MS`. Keep it within the
+ * hosting plan's ceiling.
  */
 export const maxDuration = 120;
+
+/**
+ * Both model calls must end this long after the handler starts.
+ *
+ * Two sequential calls each holding a full `AI_TIMEOUT_MS` could outlive
+ * `maxDuration`, and a platform kill returns no JSON — the user sees a generic
+ * failure instead of this route's message. Each call gets what is left before
+ * this deadline instead. What follows the last call is local (link parsing,
+ * the response), so ten seconds is ample.
+ */
+const MODEL_DEADLINE_MS = 110_000;
+
+/** A model call is not started with less than this left; it could not finish. */
+const MIN_MODEL_CALL_MS = 5_000;
 
 /**
  * Caps extraction output, the dominant cost driver at $2.50 per M output
@@ -146,7 +163,9 @@ const EXTRACTION_TOOL = {
           type: "string",
           enum: ["junior", "mid", "senior", "lead"],
         },
-        years_experience: { type: "number" },
+        // Integer because `profiles.years_experience` is; the schema below
+        // rounds anyway, since a model can ignore the type.
+        years_experience: { type: "integer" },
         skills: { type: "array", items: { type: "string" } },
         industries: { type: "array", items: { type: "string" } },
         job_titles_seeking: { type: "array", items: { type: "string" } },
@@ -228,6 +247,7 @@ const extractionSchema = z.object({
     .number()
     .finite()
     .nonnegative()
+    .transform((value) => Math.round(value))
     .optional()
     .catch(undefined),
   skills: stringList,
@@ -344,6 +364,8 @@ function fail(error: string): NextResponse {
 }
 
 export async function POST(): Promise<NextResponse> {
+  const modelDeadline = Date.now() + MODEL_DEADLINE_MS;
+
   try {
     const insforge = await createInsforgeServer();
     const { data: userData, error: authError } =
@@ -390,6 +412,42 @@ export async function POST(): Promise<NextResponse> {
       return fail(SERVICE_ERROR);
     }
 
+    // Checked here rather than at the top of the handler: the calls above are
+    // free, so a user whose resume is missing should get that error rather than
+    // a rate-limit one. Everything below this line is billed or feeds a billed
+    // call — the download included, which is why the slot is reserved before
+    // it: otherwise a loop against this route pulls the PDF from storage for
+    // free on every request the limit then refuses.
+    const verdict = await checkAiRateLimit(
+      insforge,
+      userId,
+      AI_ROUTE.resumeExtract,
+    );
+    if (!verdict.allowed) {
+      return fail(
+        `${RATE_LIMIT_ERROR} Please try again ${retryAfterPhrase(
+          verdict.retryAfterSeconds,
+        )}.`,
+      );
+    }
+
+    // Reserved before the work, not recorded after it: extraction is billed
+    // whether or not the response turns out to be usable, so the tally counts
+    // attempts — and reserving, unlike check-then-record, holds when requests
+    // are fired together (see `reserveAiCall`).
+    const reservation = await reserveAiCall(
+      insforge,
+      userId,
+      AI_ROUTE.resumeExtract,
+    );
+    if (!reservation.allowed) {
+      return fail(
+        `${RATE_LIMIT_ERROR} Please try again ${retryAfterPhrase(
+          reservation.retryAfterSeconds,
+        )}.`,
+      );
+    }
+
     // Sent inline: OpenRouter's Chat Completions accepts a PDF only as a
     // base64 data URL (a plain URL is documented for its Responses API only).
     // Built once and reused by both calls below. Uploads are capped at 5 MB,
@@ -406,29 +464,18 @@ export async function POST(): Promise<NextResponse> {
     const pdfBytes = Buffer.from(await pdf.arrayBuffer());
     const pdfDataUrl = `data:application/pdf;base64,${pdfBytes.toString("base64")}`;
 
-    // Checked here rather than at the top of the handler: the calls above are
-    // free, so a user whose resume is missing should get that error rather than
-    // a rate-limit one. Everything below this line is billed.
-    const verdict = await checkAiRateLimit(
-      insforge,
-      userId,
-      AI_ROUTE.resumeExtract,
-    );
-    if (!verdict.allowed) {
-      return fail(
-        `${RATE_LIMIT_ERROR} Please try again ${retryAfterPhrase(
-          verdict.retryAfterSeconds,
-        )}.`,
-      );
+    // Each call's timeout is what is left before the deadline, so the two
+    // together can never outlive `maxDuration`.
+    const probeBudget = modelDeadline - Date.now();
+    if (probeBudget < MIN_MODEL_CALL_MS) {
+      console.error("[api/resume/extract] no time left for the probe", {
+        leftMs: probeBudget,
+      });
+      return fail(SERVICE_ERROR);
     }
 
-    // Recorded before the call, not after. Extraction is billed whether or not
-    // the response turns out to be usable, so the tally has to count attempts.
-    await recordAiCall(insforge, userId, AI_ROUTE.resumeExtract);
-
-    const aiClient = await createAiClient();
-
-    const probe = await aiClient.ai.chat.completions.create({
+    const probeClient = await createAiClient(probeBudget);
+    const probe = await probeClient.ai.chat.completions.create({
       model: PROBE_MODEL,
       messages: [
         {
@@ -466,7 +513,16 @@ export async function POST(): Promise<NextResponse> {
       return fail(UNREADABLE_ERROR);
     }
 
-    const completion = await aiClient.ai.chat.completions.create({
+    const extractionBudget = modelDeadline - Date.now();
+    if (extractionBudget < MIN_MODEL_CALL_MS) {
+      console.error("[api/resume/extract] no time left for extraction", {
+        leftMs: extractionBudget,
+      });
+      return fail(SERVICE_ERROR);
+    }
+
+    const extractionClient = await createAiClient(extractionBudget);
+    const completion = await extractionClient.ai.chat.completions.create({
       model: EXTRACTION_MODEL,
       messages: [
         {
@@ -490,11 +546,24 @@ export async function POST(): Promise<NextResponse> {
       fileParser: { enabled: true },
     });
 
-    const toolCall = completion?.choices?.[0]?.message?.tool_calls?.[0];
-    const rawArguments = toolCall?.function?.arguments;
+    const choice = completion?.choices?.[0];
+    const finishReason = choice?.finish_reason ?? null;
+    const rawArguments = choice?.message?.tool_calls?.[0]?.function?.arguments;
+
+    // "length" is told apart from a declined call: both end in the
+    // unreadable-resume message, but a reply cut off at EXTRACTION_MAX_TOKENS
+    // means the cap is too tight for this CV, not that the PDF is unreadable.
+    if (finishReason === "length") {
+      console.error("[api/resume/extract] extraction stopped at the token cap", {
+        maxTokens: EXTRACTION_MAX_TOKENS,
+        hasToolCall: typeof rawArguments === "string",
+      });
+    }
 
     if (typeof rawArguments !== "string") {
-      console.error("[api/resume/extract] no tool call in completion");
+      console.error("[api/resume/extract] no tool call in completion", {
+        finishReason,
+      });
       return fail(UNREADABLE_ERROR);
     }
 
@@ -502,7 +571,9 @@ export async function POST(): Promise<NextResponse> {
     try {
       parsedArguments = JSON.parse(rawArguments);
     } catch {
-      console.error("[api/resume/extract] tool arguments were not valid JSON");
+      console.error("[api/resume/extract] tool arguments were not valid JSON", {
+        finishReason,
+      });
       return fail(UNREADABLE_ERROR);
     }
 
@@ -512,10 +583,11 @@ export async function POST(): Promise<NextResponse> {
       return fail(UNREADABLE_ERROR);
     }
 
-    // `toolChoice: "required"` forces a tool call, so a document with nothing
-    // to read pressures the model into inventing a plausible person. The
-    // explicit flag gives it a way to say "nothing here" instead. Treat a
-    // missing flag as unreadable too — a real extraction always sets it.
+    // A second way to say "nothing here", for a model that calls the tool even
+    // though `toolChoice` is "auto" and the prompt says not to: the explicit
+    // flag lets it decline inside the call rather than invent a plausible
+    // person to fill the fields. Treat a missing flag as unreadable too — a
+    // real extraction always sets it.
     if (validated.data.document_contains_resume !== true) {
       console.error("[api/resume/extract] model reported no resume content");
       return fail(UNREADABLE_ERROR);

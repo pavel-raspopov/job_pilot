@@ -47,7 +47,8 @@ const RESULTS_PER_PAGE = 10;
 
 /**
  * Adzuna normally answers in well under a second. The route's 120s budget
- * belongs to the model call, not to a hung upstream.
+ * belongs to scoring and saving, not to a hung upstream; the route's scoring
+ * deadline (`SCORING_DEADLINE_MS`) assumes this bound.
  */
 const ADZUNA_TIMEOUT_MS = 10_000;
 

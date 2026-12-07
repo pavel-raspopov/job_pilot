@@ -5,6 +5,12 @@ import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { env } from '@/lib/env';
+import {
+  PKCE_COOKIE,
+  RETURN_PATH_COOKIE,
+  oauthCookieOptions,
+  safeReturnPath,
+} from '@/lib/auth-flow';
 
 type OAuthProvider = 'google' | 'github';
 
@@ -15,20 +21,23 @@ type SignInWithOAuthResult = {
 };
 
 /**
- * Derive the current app origin from request headers.
+ * The origin the OAuth callback is pinned to.
  *
- * We do NOT accept an origin/redirect URL from the client — that keeps the
- * OAuth callback pinned to the deployed origin and prevents anyone from
- * initiating a sign-in against a spoofed callback URL. If a
- * `NEXT_PUBLIC_APP_URL` env is present it wins; otherwise we fall back to
- * the standard `x-forwarded-*` / `host` headers.
+ * We never accept an origin from the client. In production it MUST come from
+ * `NEXT_PUBLIC_APP_URL`: request headers (`host`, `x-forwarded-host`) are
+ * caller-controlled, and a callback URL steered to another host hands that
+ * host the user's authorization code. Development falls back to the `host`
+ * header, where the only caller is the developer.
  */
 async function resolveAppOrigin(): Promise<string> {
   if (process.env.NEXT_PUBLIC_APP_URL) {
     return process.env.NEXT_PUBLIC_APP_URL.replace(/\/$/, '');
   }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('NEXT_PUBLIC_APP_URL must be set in production');
+  }
   const headerList = await headers();
-  const host = headerList.get('x-forwarded-host') ?? headerList.get('host');
+  const host = headerList.get('host');
   const proto = headerList.get('x-forwarded-proto') ?? 'http';
   if (!host) {
     throw new Error('Cannot resolve app origin: no host header');
@@ -38,6 +47,7 @@ async function resolveAppOrigin(): Promise<string> {
 
 export async function signInWithOAuthAction(
   provider: OAuthProvider,
+  returnPath?: string | null,
 ): Promise<SignInWithOAuthResult> {
   try {
     const origin = await resolveAppOrigin();
@@ -55,13 +65,21 @@ export async function signInWithOAuthAction(
       skipBrowserRedirect: true,
     });
 
-    if (error || !data?.url) {
-      console.error('[actions/auth] signInWithOAuth', error);
+    if (error || !data?.url || !data.codeVerifier) {
+      console.error('[actions/auth] signInWithOAuth', error ?? 'no url or verifier');
       return {
         success: false,
         error: 'Could not start sign-in. Please try again.',
       };
     }
+
+    // Bound to this browser; /callback reads and deletes it. See lib/auth-flow.ts.
+    cookieStore.set(PKCE_COOKIE, data.codeVerifier, oauthCookieOptions());
+    cookieStore.set(
+      RETURN_PATH_COOKIE,
+      safeReturnPath(returnPath),
+      oauthCookieOptions(),
+    );
 
     return { success: true, url: data.url };
   } catch (error) {

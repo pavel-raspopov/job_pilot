@@ -7,8 +7,8 @@ Update this file after every completed feature. Any AI agent reading this should
 ## Current Status
 
 **Phase:** Phase 5 — Dashboard (complete)
-**Last completed:** 17 Analytics Charts — Real Data (change `add-dashboard-charts`)
-**Next:** All 17 build-plan features are done. Pick from the deferred Minors and open questions in `memory.md`.
+**Last completed:** Pre-portfolio hardening (whole-project review, 2026-12-07)
+**Next:** All 17 build-plan features are done and the review's findings are fixed. Remaining: decide how the portfolio shows the app running (live deploy vs screenshots/video), then GitHub repo metadata.
 
 ---
 
@@ -49,6 +49,56 @@ Update this file after every completed feature. Any AI agent reading this should
 ---
 
 ## Decisions Made During Build
+
+- **Pre-portfolio hardening (2026-12-07).** A whole-project adversarial review (five
+  parallel reviewers, one per feature group) found 1 Critical, ~14 Important and ~30
+  Minor issues; all are fixed except where noted. Migration `006_harden_pre_portfolio.sql`.
+  - **Critical — OAuth PKCE.** `signInWithOAuthAction` discarded the SDK's
+    `codeVerifier`, so the callback fell back to `sessionStorage` — one store per Node 26
+    process, absent on Node ≤24. Concurrent sign-ins overwrote each other, a deploy on an
+    LTS runtime could sign no one in, and a code was not bound to the browser that started
+    the flow. The verifier now rides in an httpOnly cookie (`lib/auth-flow.ts`); a
+    callback without it is refused (`/login?error=expired`). Production refuses to
+    start sign-in without `NEXT_PUBLIC_APP_URL` (the header fallback was steerable).
+    `/login?error=` takes codes only; protected-route redirects carry a validated `next`.
+  - **Rate limits are reserved, not checked-then-recorded** on extract, generate and find
+    (50 parallel requests used to pass a limit of 10). Research fails closed when
+    `ai_usage` errors. Generate is limited even without a model key.
+  - **Deadlines.** Every model call's timeout is derived from the route's remaining
+    `maxDuration`; two sequential 120 s calls under `maxDuration = 120` could get the
+    function killed with no JSON error and an `agent_runs` row stuck `running`.
+  - **Research:** per-job lock (`jobs.research_started_at`, 409 to the loser), save checks
+    a row changed, non-JSON responses get honest copy, hydration-safe date, optional
+    `BROWSERBASE_EXTENSION_ID` to stop per-session extension uploads.
+  - **Profile:** `profile_completed` once per user via `profiles.completion_tracked_at`
+    (guarded update); a failed profile read shows an error card instead of an empty,
+    saveable form (that path could wipe a profile); save/upload can no longer stick on
+    "Saving…"; field-level `aria-invalid` errors; remove-role; integer years; http(s)-only
+    profile URLs; LinkedIn links canonicalised (`www.`/`m.`/case/`?trk=`/`)`).
+  - **Database:** `ai_usage` pruned past 7 days by trigger; jobs/agent_logs policies
+    require referenced runs/jobs to be the caller's own; a RESTRICTIVE storage policy pins
+    `resumes` objects to the caller's `{userId}/` prefix.
+  - **Dashboard:** one "researched" predicate (a dossier `parseCompanyDossier` accepts)
+    for stats, activity and charts. Companies Researched still counts distinct companies,
+    per `openspec/specs/dashboard/spec.md`.
+  - **UI:** mobile nav menu; section-prefix active state; PostHog identify sends the user
+    id only (no email); proxy skips `/ingest` and images (refresh race); `text-muted`
+    and `error` darkened to WCAG AA; the fabricated homepage testimonial replaced by a
+    "How it works" section; dead Terms/Privacy links removed.
+  - **InsForge platform findings, both measured.** (1) DDL run through `run-raw-sql` does
+    NOT reload the API's schema cache, and `NOTIFY pgrst` does not reach it; apply schema
+    changes through the migrations API (`insforge db migrations up`, or POST
+    `/api/database/migrations`), which reloads it. 006 is recorded there as
+    `20261207000006`. (2) The records API rejects **any** `or=` filter on a PATCH with
+    42703 "column … does not exist", even for long-standing columns; GET with the same
+    filter works. Never use `.or()` on an update — split it into separate conditional updates.
+  - **Verified:** lint, `tsc`, build; live: dashboard numbers equal SQL, `?q=%00` lists
+    jobs, research lock returns 409 with `ai_usage` unchanged (37 → 37), forged callback
+    → `expired` with session intact, `next=` on protected redirects, `safeReturnPath`
+    against 11 redirect tricks, mobile menu at 375 px, login error codes. **Not verified
+    live:** a real OAuth sign-in with the new cookie (needs the developer), parallel-burst
+    rate limits and deadline fallbacks (would spend credit), profile save paths (the
+    developer's live profile is not to be edited), the null-salary dash (no such row).
 
 - **Feature 17 Analytics Charts (2026-12-07).** The three dashboard charts show the
   signed-in user's own jobs, computed by the pure `computeDashboardCharts(rows, now)` in

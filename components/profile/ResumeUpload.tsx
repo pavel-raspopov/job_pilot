@@ -181,17 +181,25 @@ export function ResumeUpload({
     setUploading(true);
     const formData = new FormData();
     formData.set("resume", file);
-    const result = await uploadResume(formData);
-    uploadingRef.current = false;
-    setUploading(false);
 
-    if (!result.success) {
-      setError(result.error ?? "Failed to upload resume");
-      return;
+    // The action returns its own failures, but the call itself can reject —
+    // offline, a body over the server limit, a deploy swapping the action id.
+    // Without the finally, that left the guard set and "Uploading…" on screen
+    // for good, with no error and no way to try again short of a reload.
+    try {
+      const result = await uploadResume(formData);
+      if (!result.success) {
+        setError(result.error ?? "Failed to upload resume");
+        return;
+      }
+      setFileName(file.name);
+      setResumeOnFile(true);
+    } catch {
+      setError("Failed to upload resume. Check your connection and try again.");
+    } finally {
+      uploadingRef.current = false;
+      setUploading(false);
     }
-
-    setFileName(file.name);
-    setResumeOnFile(true);
   };
 
   const handleDrop = (event: DragEvent<HTMLLabelElement>): void => {
@@ -210,6 +218,9 @@ export function ResumeUpload({
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
     const file = event.target.files?.[0];
+    // Cleared at once so picking the same file again — the natural retry after
+    // a failed upload — still fires `change`.
+    event.target.value = "";
     if (file) {
       void uploadFile(file);
     }
@@ -220,7 +231,7 @@ export function ResumeUpload({
       <h2 className="text-base font-semibold text-text-primary">Resume</h2>
       <p className="mt-1 text-sm text-text-secondary">
         Upload an existing resume to auto-fill the profile, or generate a new
-        tailored one from your details below.
+        tailored one from your saved profile.
       </p>
 
       <input
@@ -285,7 +296,7 @@ export function ResumeUpload({
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
         <p className="text-sm text-text-secondary">
           {isProfileComplete
-            ? "Need a fresh document based on the fields below?"
+            ? "Need a fresh document? It is built from your saved profile — save any edits first."
             : "Complete the missing profile fields above to generate a resume."}
         </p>
         <div className="flex flex-wrap items-center gap-3">

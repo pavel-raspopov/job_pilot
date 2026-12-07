@@ -15,8 +15,8 @@ type InsforgeServerClient = Awaited<ReturnType<typeof createInsforgeServer>>;
  * in-memory counter is per-instance, which is not a limit.
  *
  * **Every new AI route must call this.** Add a key to `AI_ROUTE`, a limit to
- * `LIMITS`, and both calls to the route: `checkAiRateLimit` before the first
- * model call, `recordAiCall` immediately before it.
+ * `LIMITS`, and both calls to the route, before any billed work starts:
+ * `checkAiRateLimit`, then `reserveAiCall`.
  */
 
 /** Route keys stored in `ai_usage.route`. Free text in the DB, closed here. */
@@ -68,8 +68,9 @@ const LIMITS: Record<AiRoute, Limit> = {
   /**
    * Counts RUNS, per rolling day rather than per hour, because a run is the
    * dearest thing in the app. One run is a Browserbase session plus 6–8
-   * flash-lite calls while browsing (each `extract()` is two) and one flash
-   * synthesis: ~$0.006–0.009, about ten searches' worth. At ten an hour one
+   * flash-lite calls while browsing (each `extract()` is two) and one synthesis
+   * call, also on flash-lite (`SYNTHESIS_MODEL` in `agent/research.ts`):
+   * ~$0.006–0.009, about ten searches' worth. At ten an hour one
    * account could spend the month's $1 in about eleven hours; fifteen a day caps
    * it at ~$0.14 a day, and bounds the Browserbase plan's browser hours too.
    *
@@ -80,9 +81,27 @@ const LIMITS: Record<AiRoute, Limit> = {
   agent_research: { windowSeconds: 86_400, max: 15 },
 };
 
+/**
+ * `reason` tells an exhausted allowance from a reservation that could not be
+ * verified (`reserveAiCall` with `onStoreError: "deny"`). Both carry
+ * `retryAfterSeconds`, so a caller that only phrases a retry time still works;
+ * for `store_error` it is a nominal short wait, not a measured one.
+ */
 export type AiRateLimitVerdict =
   | { allowed: true }
-  | { allowed: false; retryAfterSeconds: number };
+  | { allowed: false; reason: "over_limit" | "store_error"; retryAfterSeconds: number };
+
+/** What a denied-on-store-error verdict asks the user to wait. Nominal. */
+const STORE_ERROR_RETRY_SECONDS = 60;
+
+export type ReserveAiCallOptions = {
+  /**
+   * What a failed `ai_usage` read or insert means. "allow" (the default) keeps
+   * the feature up while the bookkeeping is down; "deny" is for a route dear
+   * enough that an unmetered call costs more than a refused one.
+   */
+  onStoreError?: "allow" | "deny";
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -142,21 +161,14 @@ export async function checkAiRateLimit(
 
   return {
     allowed: false,
+    reason: "over_limit",
     retryAfterSeconds: Math.max(1, Math.ceil((freesUpAtMs - Date.now()) / 1000)),
   };
 }
 
 /**
- * Records one billed call.
- *
- * Call it immediately before the model call, not after: the cost is incurred
- * whether or not the result turns out to be usable, so attempts are what the
- * limit has to count. A failure to record is logged and swallowed — losing a
- * tally entry must not fail a request the user has already paid for.
- */
-/**
  * Records the call FIRST, then confirms it is one of the first `max` calls in
- * the window — closing the gap between `checkAiRateLimit` and `recordAiCall`.
+ * the window — closing the gap a count-then-insert pair leaves open.
  *
  * With check-then-record, requests fired together all read a count under the
  * limit and all proceed: twenty simultaneous research requests from devtools
@@ -167,15 +179,29 @@ export async function checkAiRateLimit(
  * The loser's row stays: there is no delete policy on `ai_usage` (a limit a
  * user could clear is not a limit), so losing a race costs that one unit until
  * it ages out of the window. Run `checkAiRateLimit` first, so the ordinary
- * over-limit request is still refused without writing anything. Fails open on
- * its own errors, like the check.
+ * over-limit request is still refused without writing anything.
+ *
+ * Call it before ANY billed work — the provider request, the download that
+ * feeds the model, the first model call — not merely before the model: every
+ * step after it is something a loop against the endpoint would otherwise get
+ * for free. The cost is incurred whether or not the result is usable, so
+ * attempts are what the limit counts.
+ *
+ * Fails open on its own errors by default, like the check; pass
+ * `{ onStoreError: "deny" }` to fail closed instead.
  */
 export async function reserveAiCall(
   insforge: InsforgeServerClient,
   userId: string,
   route: AiRoute,
+  options?: ReserveAiCallOptions,
 ): Promise<AiRateLimitVerdict> {
   const limit = LIMITS[route];
+  const denyOnStoreError = options?.onStoreError === "deny";
+  const storeErrorVerdict: AiRateLimitVerdict = denyOnStoreError
+    ? { allowed: false, reason: "store_error", retryAfterSeconds: STORE_ERROR_RETRY_SECONDS }
+    : { allowed: true };
+  const storeErrorOutcome = denyOnStoreError ? "refusing" : "allowing";
 
   const { data: inserted, error: insertError } = await insforge.database
     .from("ai_usage")
@@ -187,8 +213,11 @@ export async function reserveAiCall(
   const ownId = isRecord(ownRow) && typeof ownRow.id === "string" ? ownRow.id : null;
 
   if (insertError || ownId === null) {
-    console.error("[ai-rate-limit] could not reserve the call, allowing it", insertError);
-    return { allowed: true };
+    console.error(
+      `[ai-rate-limit] could not reserve the call, ${storeErrorOutcome} it`,
+      insertError,
+    );
+    return storeErrorVerdict;
   }
 
   const windowStartMs = Date.now() - limit.windowSeconds * 1000;
@@ -203,8 +232,11 @@ export async function reserveAiCall(
     .limit(limit.max);
 
   if (error) {
-    console.error("[ai-rate-limit] reservation check failed, allowing the call", error);
-    return { allowed: true };
+    console.error(
+      `[ai-rate-limit] reservation check failed, ${storeErrorOutcome} the call`,
+      error,
+    );
+    return storeErrorVerdict;
   }
 
   const rows: unknown[] = Array.isArray(data) ? data : [];
@@ -222,22 +254,9 @@ export async function reserveAiCall(
 
   return {
     allowed: false,
+    reason: "over_limit",
     retryAfterSeconds: Math.max(1, Math.ceil((freesUpAtMs - Date.now()) / 1000)),
   };
-}
-
-export async function recordAiCall(
-  insforge: InsforgeServerClient,
-  userId: string,
-  route: AiRoute,
-): Promise<void> {
-  const { error } = await insforge.database
-    .from("ai_usage")
-    .insert([{ user_id: userId, route }]);
-
-  if (error) {
-    console.error("[ai-rate-limit] could not record the call", error);
-  }
 }
 
 /**
