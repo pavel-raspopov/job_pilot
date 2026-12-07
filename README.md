@@ -40,14 +40,21 @@ author's own profile.</sub>
 ## Architecture
 
 ```mermaid
-flowchart LR
-  B[Browser] -->|RSC, Server Actions| N[Next.js 16 App Router]
-  N -->|"@insforge/sdk (user's JWT, RLS)"| DB[(Postgres + RLS)]
-  N --> S[(Private storage: resumes)]
-  N -->|search| A[Adzuna API]
-  N -->|"lib/ai-client.ts"| O[OpenRouter: Gemini models]
-  N -->|Stagehand| BB[Browserbase remote browser]
-  B -->|/ingest proxy| P[PostHog]
+flowchart TB
+  B["Browser"] -->|"pages, Server Actions"| N["Next.js 16 App Router"]
+  N -->|"as the signed-in user"| I
+  N --> X
+  N -.->|"analytics"| P["PostHog"]
+  subgraph I["InsForge"]
+    AU["OAuth: Google, GitHub"]
+    DB[("Postgres + RLS")]
+    ST[("Private resume storage")]
+  end
+  subgraph X["External services"]
+    A["Adzuna job search"]
+    O["OpenRouter: Gemini models"]
+    BB["Browserbase + Stagehand"]
+  end
 ```
 
 - **Every database call runs as the signed-in user.** The server never uses an
@@ -92,9 +99,9 @@ spec-driven workflow rather than free-form prompting:
   readiness — attacking failure paths, concurrency and cross-user access rather
   than re-reading the happy path.
 - **One skill source, three editors.** `.agents/skills/` is the single source of
-  truth; `npm run sync:agents` generates the Claude Code (`.claude/`), Cursor
-  (`.cursor/`) and Cline (`.clinerules/`) copies. That is why those folders are
-  large — they are generated, not hand-written.
+  truth, mostly adapted from open-source skill collections (upstreams in
+  [`skills-lock.json`](skills-lock.json)). `npm run sync:agents` generates the
+  Claude Code, Cursor and Cline copies, which are not committed.
 - **Context docs as the binding authority** — [`context/`](context/) holds the
   build plan, architecture, code standards, UI tokens and a progress tracker
   with every decision and its reason.

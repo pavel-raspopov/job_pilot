@@ -47,6 +47,11 @@ fixes for everything it found. The full list, with reasons and verification, is 
   - `README.md` rewritten.
   - `posthog-setup-report.md` deleted; `skill-observations/` untracked and gitignored.
   - `public/images/agnet-log.png` renamed to `agent-log.png`; `user-icon.png` deleted.
+  - The README architecture diagram is redrawn top-down. GitHub shrank the old
+    left-to-right row until it was unreadable, and its viewer could pan it out of view.
+  - The generated editor trees are untracked and gitignored: `.claude/skills`,
+    `.claude/commands`, `.cursor/skills` and `.clinerules/workflows`, 394 files that
+    are still on disk.
 
 ## Decisions made
 
@@ -57,6 +62,13 @@ fixes for everything it found. The full list, with reasons and verification, is 
 - **Production sign-in requires `NEXT_PUBLIC_APP_URL`.** Development falls back to the
   `host` header.
 - **No OpenSpec change was written for the hardening.** The record is the tracker entry.
+- **Generated skill trees are not committed** (the developer's decision): they were
+  third-party noise on the portfolio.
+  - `.agents/skills/`, `skills-lock.json` and `.cursor/commands/` stay tracked.
+    `.cursor/commands/` is the sync script's source for the commands.
+  - On a fresh clone, run `npm run sync:agents`, then reinstall the skills that live
+    only in the editor trees: `impeccable`, PostHog's `integration-nextjs-app-router`
+    and `task-observer`.
 
 ## Problems solved
 
@@ -85,7 +97,8 @@ fixes for everything it found. The full list, with reasons and verification, is 
   - parallel-burst rate limits and the deadline fallbacks (they would spend credit);
   - profile save paths;
   - the null-salary dash.
-- This work is committed and pushed to `main` in one commit.
+- This work is committed and pushed to `main`. The GitHub About section has a
+  description and 13 topics, and the website field is empty.
 
 ## Next session starts with
 
